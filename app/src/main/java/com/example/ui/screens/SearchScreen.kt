@@ -1,0 +1,401 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.SubcomposeAsyncImage
+import com.example.R
+import com.example.data.MediaItem
+import com.example.ui.components.ErrorStateView
+import com.example.ui.components.MediaGridCard
+import com.example.ui.components.SearchSkeletonView
+import com.example.ui.components.TokenMissingState
+import com.example.ui.components.shimmerEffect
+
+sealed interface SearchUiState {
+    data object Idle : SearchUiState
+    data object Loading : SearchUiState
+    data object MissingToken : SearchUiState
+    data class Error(val message: String) : SearchUiState
+    data class Success(
+        val results: List<MediaItem>,
+        val usedFuzzyFallback: Boolean = false,
+        val searchedQuery: String = "",
+    ) : SearchUiState
+}
+
+data class MoodCategory(
+    val name: String,
+    val bgColor: Color,
+    val textColor: Color,
+    val movieGenreId: Int,
+    val tvGenreId: Int,
+)
+
+// Searchable Browse by Mood cards paired with real TMDB movie backdrops
+val netflikMoods = listOf(
+    MoodCategory("Action", Color(0xFF2E1E1E), Color.White, movieGenreId = 28, tvGenreId = 10759),
+    MoodCategory("Thriller", Color(0xFF5A0F14), Color.White, movieGenreId = 53, tvGenreId = 9648),
+    MoodCategory("Comedy", Color(0xFF2F3E46), Color.White, movieGenreId = 35, tvGenreId = 35),
+    MoodCategory("Drama", Color(0xFF253237), Color.White, movieGenreId = 18, tvGenreId = 18),
+    MoodCategory("Romance", Color(0xFF4A2535), Color.White, movieGenreId = 10749, tvGenreId = 10749),
+    MoodCategory("Sci-Fi", Color(0xFF1F2D3D), Color.White, movieGenreId = 878, tvGenreId = 10765),
+)
+
+@Composable
+fun SearchScreen(
+    query: String,
+    uiState: SearchUiState,
+    trendingItems: List<MediaItem>,
+    moodBackdrops: Map<String, String> = emptyMap(),
+    onQueryChange: (String) -> Unit,
+    onSearchSubmit: (String) -> Unit,
+    onMoodClick: (MoodCategory) -> Unit,
+    onItemClick: (MediaItem) -> Unit,
+    onOpenTokenDialog: () -> Unit,
+    onSaveToken: (String) -> Unit,
+    isSavingToken: Boolean = false,
+    tokenError: String? = null,
+    modifier: Modifier = Modifier,
+) {
+    val focusManager = LocalFocusManager.current
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .padding(horizontal = 20.dp),
+    ) {
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = stringResource(R.string.nav_search),
+            style = MaterialTheme.typography.displaySmall,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Pill search bar adapted to active light/dark theme
+        TextField(
+            value = query,
+            onValueChange = onQueryChange,
+            placeholder = {
+                Text(
+                    text = stringResource(R.string.search_placeholder),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(
+                        onClick = { onQueryChange("") },
+                        modifier = Modifier.testTag("clear_search_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.action_clear),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(24.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                cursorColor = MaterialTheme.colorScheme.primary,
+            ),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(
+                onSearch = {
+                    onSearchSubmit(query)
+                    focusManager.clearFocus()
+                }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("search_input"),
+        )
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        when (uiState) {
+            SearchUiState.Idle -> {
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = 120.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    item(key = "mood_header") {
+                        Text(
+                            text = stringResource(R.string.search_browse_mood),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+
+                    item(key = "mood_grid") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            netflikMoods.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    pair.forEach { mood ->
+                                        val backdropUrl = moodBackdrops[mood.name]
+                                        Surface(
+                                            onClick = {
+                                                focusManager.clearFocus()
+                                                onMoodClick(mood)
+                                            },
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = mood.bgColor,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(88.dp)
+                                                .testTag("mood_card_${mood.name.lowercase()}"),
+                                        ) {
+                                            Box(modifier = Modifier.fillMaxSize()) {
+                                                if (!backdropUrl.isNullOrBlank()) {
+                                                    SubcomposeAsyncImage(
+                                                        model = backdropUrl,
+                                                        contentDescription = mood.name,
+                                                        contentScale = ContentScale.Crop,
+                                                        loading = {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxSize()
+                                                                    .shimmerEffect(),
+                                                            )
+                                                        },
+                                                        modifier = Modifier.fillMaxSize(),
+                                                    )
+                                                } else {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .shimmerEffect(),
+                                                    )
+                                                }
+
+                                                // Subtle dark scrim so mood text is always sharp over movie artwork
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(
+                                                            Brush.verticalGradient(
+                                                                colors = listOf(
+                                                                    Color.Black.copy(alpha = 0.14f),
+                                                                    Color.Black.copy(alpha = 0.72f),
+                                                                )
+                                                            )
+                                                        ),
+                                                )
+
+                                                Text(
+                                                    text = mood.name,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomStart)
+                                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(26.dp))
+                    }
+
+                    if (trendingItems.isNotEmpty()) {
+                        item(key = "trending_header") {
+                            Text(
+                                text = stringResource(R.string.search_trending_label),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+
+                        items(trendingItems.take(6), key = { "ts_${it.uniqueKey}" }) { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onItemClick(item) }
+                                    .padding(vertical = 8.dp)
+                                    .testTag("trending_search_${item.uniqueKey}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(56.dp)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                ) {
+                                    SubcomposeAsyncImage(
+                                        model = item.backdropUrl ?: item.posterUrl,
+                                        contentDescription = item.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                                thickness = 1.dp,
+                            )
+                        }
+                    }
+                }
+            }
+            SearchUiState.Loading -> SearchSkeletonView()
+            SearchUiState.MissingToken -> TokenMissingState(
+                onRetry = { onSearchSubmit(query) },
+                onOpenTokenDialog = onOpenTokenDialog,
+                onSaveToken = onSaveToken,
+                isSaving = isSavingToken,
+                tokenError = tokenError,
+            )
+            is SearchUiState.Error -> ErrorStateView(
+                message = uiState.message,
+                onRetry = { onSearchSubmit(query) },
+            )
+            is SearchUiState.Success -> {
+                val results = uiState.results
+                if (uiState.usedFuzzyFallback && uiState.searchedQuery.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.search_closest_match, uiState.searchedQuery),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = "${results.size} ${if (results.size == 1) "result" else "results"}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (results.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.search_no_results),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        contentPadding = PaddingValues(bottom = 120.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        items(results, key = { it.uniqueKey }) { item ->
+                            MediaGridCard(
+                                item = item,
+                                onClick = { onItemClick(item) },
+                                showMetaLine = false,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

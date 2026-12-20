@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Navigation</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left;-webkit-tap-highlight-color:transparent}
+.noscroll::-webkit-scrollbar{display:none}
+.noscroll{scrollbar-width:none}
+@keyframes enter{from{opacity:0;transform:translateY(14px)}}
+@keyframes pop{from{opacity:0;transform:scale(0.82)}}
+.view{animation:enter 0.38s cubic-bezier(0.22,1,0.36,1) backwards}
+.rise{animation:enter 0.32s cubic-bezier(0.22,1,0.36,1) backwards}
+.pop{animation:pop 0.42s cubic-bezier(0.32,1.25,0.5,1) backwards}
+.press{transition:transform 0.16s ease}
+.press:active{transform:scale(0.94)}
+@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+<div style="position: relative; width: 390px; height: 110px; overflow: hidden; background: transparent; color: #161616; font-family: 'Schibsted Grotesk', Helvetica, Arial, sans-serif">
+<div class="noscroll" ref="{{ scroller }}" onScroll="{{ onScroll }}" style="position: absolute; inset: 0; overflow-y: auto; box-sizing: border-box; padding: 0">
+<div style="height: 1600px"></div>
+</div>
+
+<sc-if value="{{ expanded }}" hint-placeholder-val="{{ true }}">
+<nav class="rise" style="position: absolute; left: 16px; right: 16px; bottom: 20px; height: 66px; box-sizing: border-box; display: flex; padding: 4px; border-radius: 33px; background: #FFFFFF; border: 1px solid #E2E2E2; box-shadow: 0 6px 20px rgba(0,0,0,0.10)">
+<span aria-hidden="true" style="position: absolute; top: 4px; left: {{ pillLeft }}; width: calc((100% - 8px) / 4); height: 56px; border-radius: 28px; background: #EDEDED; transition: left 0.42s cubic-bezier(0.32,1.25,0.5,1)"></span>
+<sc-for list="{{ tabs }}" as="n" hint-placeholder-count="4">
+<button type="button" onClick="{{ n.go }}" class="press" style="position: relative; flex: 1; height: 56px; border-radius: 28px; transition: color 0.25s; color: {{ n.color }}; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px">
+<svg width="25" height="25" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="{{ n.icon }}"></path></svg>
+<span style="font-size: 11px; font-weight: 600">{{ n.name }}</span>
+</button>
+</sc-for>
+</nav>
+</sc-if>
+<sc-if value="{{ collapsed }}" hint-placeholder-val="{{ false }}">
+<button type="button" onClick="{{ expand }}" class="pop press" aria-label="Show tab bar" style="position: absolute; left: 16px; bottom: 20px; width: 60px; height: 60px; border-radius: 30px; background: #FFFFFF; border: 1px solid #E2E2E2; box-shadow: 0 6px 20px rgba(0,0,0,0.10); color: #B8321E; display: flex; align-items: center; justify-content: center">
+<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="{{ currentIcon }}"></path></svg>
+</button>
+<button type="button" onClick="{{ goSearch }}" class="pop press" aria-label="Search" style="position: absolute; right: 16px; bottom: 20px; width: 60px; height: 60px; border-radius: 30px; background: #FFFFFF; border: 1px solid #E2E2E2; box-shadow: 0 6px 20px rgba(0,0,0,0.10); display: flex; align-items: center; justify-content: center">
+<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#161616" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="M20 20l-4.8-4.8"></path></svg>
+</button>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":110}}'>
+const ICONS = {
+  home: 'M12 3l9 7.6V20a1 1 0 01-1 1h-5v-6h-6v6H4a1 1 0 01-1-1v-9.4z',
+  search: 'M10.5 2.5a8 8 0 016.3 12.9l4.4 4.4-1.9 1.9-4.4-4.4A8 8 0 1110.5 2.5zm0 2.7a5.3 5.3 0 100 10.6 5.3 5.3 0 000-10.6z',
+  library: 'M7 2h10v2H7zM5 5.5h14v2H5zM4 9h16a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V10a1 1 0 011-1z',
+  settings: 'M3 5.5h9.2a2.8 2.8 0 015.6 0H21v2h-3.2a2.8 2.8 0 01-5.6 0H3zM3 16.5h3.2a2.8 2.8 0 015.6 0H21v2h-9.2a2.8 2.8 0 01-5.6 0H3z'
+};
+const TABS = ['home', 'search', 'library', 'settings'];
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { tab: 0, collapsed: false };
+    this.lastY = 0;
+    this.scroller = (el) => { this.el = el; };
+  }
+  go(i) { this.lastY = 0; this.setState({ tab: i, collapsed: false }); if (this.el) this.el.scrollTop = 0; }
+  renderVals() {
+    const st = this.state;
+    return {
+      collapsed: st.collapsed, expanded: !st.collapsed,
+      currentIcon: ICONS[TABS[st.tab]],
+      expand: () => this.setState({ collapsed: false }),
+      goSearch: () => this.go(1),
+      onScroll: (e) => {
+        const y = e.target.scrollTop, d = y - this.lastY;
+        if (Math.abs(d) < 8) return;
+        this.lastY = y;
+        const want = d > 0 && y > 40;
+        if (want !== this.state.collapsed) this.setState({ collapsed: want });
+      },
+      scroller: this.scroller,
+      pillLeft: 'calc(4px + ' + st.tab + ' * (100% - 8px) / 4)',
+      tabs: TABS.map((id, i) => ({ name: id[0].toUpperCase() + id.slice(1), icon: ICONS[id], color: i === st.tab ? '#B8321E' : '#161616', go: () => this.go(i) }))
+    };
+  }
+}
+</script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left;-webkit-tap-highlight-color:transparent}
+.noscroll::-webkit-scrollbar{display:none}
+.noscroll{scrollbar-width:none}
+@keyframes enter{from{opacity:0;transform:translateY(14px)}}
+@keyframes pop{from{opacity:0;transform:scale(0.82)}}
+.view{animation:enter 0.38s cubic-bezier(0.22,1,0.36,1) backwards}
+.rise{animation:enter 0.32s cubic-bezier(0.22,1,0.36,1) backwards}
+.pop{animation:pop 0.42s cubic-bezier(0.32,1.25,0.5,1) backwards}
+.press{transition:transform 0.16s ease}
+.press:active{transform:scale(0.94)}
+@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+<div style="position: relative; width: 390px; height: 110px; overflow: hidden; background: transparent; color: #161616; font-family: 'Schibsted Grotesk', Helvetica, Arial, sans-serif">
+<div class="noscroll" ref="{{ scroller }}" onScroll="{{ onScroll }}" style="position: absolute; inset: 0; overflow-y: auto; box-sizing: border-box; padding: 0">
+<div style="height: 1600px"></div>
+</div>
+
+<sc-if value="{{ expanded }}" hint-placeholder-val="{{ true }}">
+<nav class="rise" style="position: absolute; left: 16px; right: 16px; bottom: 20px; height: 66px; box-sizing: border-box; display: flex; padding: 4px; border-radius: 33px; background: #FFFFFF; border: 1px solid #E2E2E2; box-shadow: 0 6px 20px rgba(0,0,0,0.10)">
+<span aria-hidden="true" style="position: absolute; top: 4px; left: {{ pillLeft }}; width: calc((100% - 8px) / 4); height: 56px; border-radius: 28px; background: #EDEDED; transition: left 0.42s cubic-bezier(0.32,1.25,0.5,1)"></span>
+<sc-for list="{{ tabs }}" as="n" hint-placeholder-count="4">
+<button type="button" onClick="{{ n.go }}" class="press" style="position: relative; flex: 1; height: 56px; border-radius: 28px; transition: color 0.25s; color: {{ n.color }}; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px">
+<svg width="25" height="25" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="{{ n.icon }}"></path></svg>
+<span style="font-size: 11px; font-weight: 600">{{ n.name }}</span>
+</button>
+</sc-for>
+</nav>
+</sc-if>
+<sc-if value="{{ collapsed }}" hint-placeholder-val="{{ false }}">
+<button type="button" onClick="{{ expand }}" class="pop press" aria-label="Show tab bar" style="position: absolute; left: 16px; bottom: 20px; width: 60px; height: 60px; border-radius: 30px; background: #FFFFFF; border: 1px solid #E2E2E2; box-shadow: 0 6px 20px rgba(0,0,0,0.10); color: #B8321E; display: flex; align-items: center; justify-content: center">
+<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="{{ currentIcon }}"></path></svg>
+</button>
+<button type="button" onClick="{{ goSearch }}" class="pop press" aria-label="Search" style="position: absolute; right: 16px; bottom: 20px; width: 60px; height: 60px; border-radius: 30px; background: #FFFFFF; border: 1px solid #E2E2E2; box-shadow: 0 6px 20px rgba(0,0,0,0.10); display: flex; align-items: center; justify-content: center">
+<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#161616" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="M20 20l-4.8-4.8"></path></svg>
+</button>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":110}}'>
+const ICONS = {
+  home: 'M12 3l9 7.6V20a1 1 0 01-1 1h-5v-6h-6v6H4a1 1 0 01-1-1v-9.4z',
+  search: 'M10.5 2.5a8 8 0 016.3 12.9l4.4 4.4-1.9 1.9-4.4-4.4A8 8 0 1110.5 2.5zm0 2.7a5.3 5.3 0 100 10.6 5.3 5.3 0 000-10.6z',
+  library: 'M7 2h10v2H7zM5 5.5h14v2H5zM4 9h16a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V10a1 1 0 011-1z',
+  settings: 'M3 5.5h9.2a2.8 2.8 0 015.6 0H21v2h-3.2a2.8 2.8 0 01-5.6 0H3zM3 16.5h3.2a2.8 2.8 0 015.6 0H21v2h-9.2a2.8 2.8 0 01-5.6 0H3z'
+};
+const TABS = ['home', 'search', 'library', 'settings'];
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { tab: 0, cur: 0, playing: true, collapsed: false };
+    this.lastY = 0;
+    this.scroller = (el) => { this.el = el; };
+  }
+  go(i) { this.lastY = 0; this.setState({ tab: i, collapsed: false }); if (this.el) this.el.scrollTop = 0; }
+  renderVals() {
+    const st = this.state, now = TRACKS[st.cur], n = TRACKS.length;
+    const rows = Array.from({ length: 14 }, (_, k) => { const i = (k + st.tab * 3) % n, t = TRACKS[i]; return { title: t.title, artist: t.artist, cover: t.cover, fg: i === st.cur ? '#B8321E' : '#161616', play: () => this.setState({ cur: i, playing: true }) }; });
+    return {
+      now, rows, title: ['Home', 'Search', 'Library', 'Settings'][st.tab],
+      collapsed: st.collapsed, expanded: !st.collapsed,
+      currentIcon: ICONS[TABS[st.tab]],
+      expand: () => this.setState({ collapsed: false }),
+      goSearch: () => this.go(1),
+      miniLeft: st.collapsed ? '84px' : '16px', miniRight: st.collapsed ? '84px' : '16px', miniBottom: st.collapsed ? '20px' : '94px',
+      onScroll: (e) => {
+        const y = e.target.scrollTop, d = y - this.lastY;
+        if (Math.abs(d) < 8) return;
+        this.lastY = y;
+        const want = d > 0 && y > 40;
+        if (want !== this.state.collapsed) this.setState({ collapsed: want });
+      },
+      scroller: this.scroller,
+      pillLeft: 'calc(4px + ' + st.tab + ' * (100% - 8px) / 4)',
+      toggle: () => this.setState({ playing: !this.state.playing }),
+      playLabel: st.playing ? 'Pause' : 'Play',
+      playIcon: st.playing ? 'M6 5h4.2v14H6zM13.8 5H18v14h-4.2z' : 'M7 4.5v15l13-7.5z',
+      next: () => this.setState({ cur: (this.state.cur + 1) % n }),
+      tabs: TABS.map((id, i) => ({ name: id[0].toUpperCase() + id.slice(1), icon: ICONS[id], color: i === st.tab ? '#B8321E' : '#161616', go: () => this.go(i) }))
+    };
+  }
+}
+</script>
+</body>
+</html>

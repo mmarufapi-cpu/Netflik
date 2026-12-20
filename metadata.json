@@ -1,0 +1,6 @@
+{
+  "name": "Netflik",
+  "description": "Netflik movie and TV streaming discovery app with TMDB browsing, mood search, recommendations, library, and multi-source ad-blocked WebView embed player.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
