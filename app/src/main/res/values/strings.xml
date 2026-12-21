@@ -139,4 +139,17 @@
     <string name="tv_switch_to_auto">Switch to Auto</string>
     <string name="tv_loading_channels">Loading live channels…</string>
     <string name="tv_load_error">Couldn\'t load live channels right now.</string>
+    <string name="home_more_button">More</string>
+    <string name="home_more_sheet_title">Browse &amp; Modes</string>
+    <string name="home_tv_mode_subtitle">Watch live channels worldwide</string>
+    <string name="home_more_to_explore">More to Explore</string>
+    <string name="home_more_category">More %1$s</string>
+    <string name="home_loading_more">Loading more titles…</string>
+    <string name="settings_share_title">Share with friends</string>
+    <string name="settings_share_sub">Share app link or scan QR code</string>
+    <string name="share_dialog_title">Share Netflik</string>
+    <string name="share_dialog_subtitle">Scan the QR code or share the link below with your friends.</string>
+    <string name="share_copy_link">Copy link</string>
+    <string name="share_copied">Copied!</string>
+    <string name="share_send_link">Share link</string>
 </resources>

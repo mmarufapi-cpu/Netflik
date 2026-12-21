@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.net.Uri
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
@@ -80,6 +81,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -109,6 +115,7 @@ fun TvPlayerScreen(
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var isFullscreen by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -116,11 +123,15 @@ fun TvPlayerScreen(
     var isPlaying by remember { mutableStateOf(false) }
     var streamError by remember { mutableStateOf<String?>(null) }
 
-    // -1 means Auto mode; >= 0 means a specific manual stream index
-    var selectedStreamMode by remember(channel.id) { mutableIntStateOf(-1) }
+    // -1 means Auto mode (only when multiple streams exist); >= 0 means a specific stream index
+    val hasMultipleStreams = channel.streams.size > 1
+    var selectedStreamMode by remember(channel.id, hasMultipleStreams) {
+        mutableIntStateOf(if (hasMultipleStreams) -1 else 0)
+    }
     var activeStreamIndex by remember(channel.id) { mutableIntStateOf(0) }
     var failedIndices by remember(channel.id) { mutableStateOf(setOf<Int>()) }
     var reloadNonce by remember(channel.id) { mutableIntStateOf(0) }
+    var forceHlsMime by remember(channel.id, activeStreamIndex, reloadNonce) { mutableStateOf(false) }
 
     val safeStreamIndex = activeStreamIndex.coerceIn(0, (channel.streams.size - 1).coerceAtLeast(0))
     val currentStream = channel.streams.getOrNull(safeStreamIndex)
@@ -130,11 +141,20 @@ fun TvPlayerScreen(
     val latestChannel by rememberUpdatedState(channel)
     val latestFailed by rememberUpdatedState(failedIndices)
     val latestActiveIdx by rememberUpdatedState(safeStreamIndex)
+    val latestForceHls by rememberUpdatedState(forceHlsMime)
+    val latestCurrentStream by rememberUpdatedState(currentStream)
 
     val exoPlayer = remember(context) {
-        ExoPlayer.Builder(context).build().apply {
-            playWhenReady = true
-        }
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+        ExoPlayer.Builder(context)
+            .setAudioAttributes(audioAttributes, true)
+            .build()
+            .apply {
+                playWhenReady = true
+            }
     }
 
     // Handle fullscreen orientation + system bars cleanly
@@ -153,6 +173,18 @@ fun TvPlayerScreen(
         onDispose { }
     }
 
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> exoPlayer.pause()
+                Lifecycle.Event.ON_RESUME -> if (streamError == null) exoPlayer.playWhenReady = true
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -169,6 +201,31 @@ fun TvPlayerScreen(
         if (controlsVisible && isPlaying && streamError == null && !isBuffering) {
             delay(3800)
             controlsVisible = false
+        }
+    }
+
+    // Watchdog for streams that hang forever in STATE_BUFFERING without emitting an error
+    LaunchedEffect(channel.id, safeStreamIndex, reloadNonce, isBuffering, streamError) {
+        if (!isBuffering || streamError != null || currentStream == null) return@LaunchedEffect
+        delay(15_000L)
+        if (!isBuffering || streamError != null) return@LaunchedEffect
+        val ch = latestChannel
+        val updatedFailed = latestFailed + latestActiveIdx
+        failedIndices = updatedFailed
+        val canAutoSwitch = (latestMode == -1 || latestAutoSwitch) && ch.streams.size > 1
+        if (canAutoSwitch) {
+            val nextIdx = ch.streams.indices.firstOrNull { it !in updatedFailed }
+            if (nextIdx != null) {
+                activeStreamIndex = nextIdx
+                streamError = null
+                return@LaunchedEffect
+            }
+        }
+        isBuffering = false
+        streamError = if (latestCurrentStream?.isGeoBlocked == true) {
+            "Geo-blocked in your region"
+        } else {
+            "Connection timed out"
         }
     }
 
@@ -197,6 +254,33 @@ fun TvPlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                // Live stream fell behind DVR window: jump back to live edge instead of failing
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    isBuffering = true
+                    streamError = null
+                    exoPlayer.seekToDefaultPosition()
+                    exoPlayer.prepare()
+                    return
+                }
+
+                // Many IPTV streams lack an .m3u8 suffix; retry the same link once explicitly as HLS
+                val streamUrl = latestCurrentStream?.url.orEmpty()
+                val lowerUrl = streamUrl.lowercase()
+                val isUnrecognizedFormat =
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                        error.cause?.javaClass?.simpleName?.contains("UnrecognizedInputFormat", true) == true
+                val canRetryAsHls = isUnrecognizedFormat &&
+                    !latestForceHls &&
+                    !lowerUrl.contains(".m3u8") &&
+                    !lowerUrl.contains(".mpd") &&
+                    (lowerUrl.startsWith("http://") || lowerUrl.startsWith("https://"))
+                if (canRetryAsHls) {
+                    forceHlsMime = true
+                    isBuffering = true
+                    streamError = null
+                    return
+                }
+
                 isBuffering = false
                 val ch = latestChannel
                 val updatedFailed = latestFailed + latestActiveIdx
@@ -210,15 +294,15 @@ fun TvPlayerScreen(
                         return
                     }
                 }
-                streamError = error.localizedMessage ?: "Stream failed to load"
+                streamError = friendlyTvError(error, latestCurrentStream?.isGeoBlocked == true)
             }
         }
         exoPlayer.addListener(listener)
         onDispose { exoPlayer.removeListener(listener) }
     }
 
-    // Load active stream with custom Referer/User-Agent headers
-    LaunchedEffect(channel.id, safeStreamIndex, reloadNonce) {
+    // Load active stream with custom Referer/Origin/User-Agent headers
+    LaunchedEffect(channel.id, safeStreamIndex, reloadNonce, forceHlsMime) {
         val stream = currentStream ?: run {
             isBuffering = false
             streamError = "No playable stream link available."
@@ -228,13 +312,22 @@ fun TvPlayerScreen(
         isBuffering = true
 
         val headers = buildMap {
-            stream.referrer?.takeIf { it.isNotBlank() }?.let { put("Referer", it) }
+            stream.referrer?.takeIf { it.isNotBlank() }?.let { ref ->
+                put("Referer", ref)
+                val refUri = runCatching { Uri.parse(ref) }.getOrNull()
+                if (refUri != null && !refUri.scheme.isNullOrBlank() && !refUri.authority.isNullOrBlank()) {
+                    put("Origin", "${refUri.scheme}://${refUri.authority}")
+                }
+            }
         }
         val dataSourceFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(12_000)
             .setReadTimeoutMs(15_000)
-            .setUserAgent(stream.userAgent?.takeIf { it.isNotBlank() } ?: "NetflikTV/1.0 (Android)")
+            .setUserAgent(
+                stream.userAgent?.takeIf { it.isNotBlank() }
+                    ?: "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+            )
             .apply {
                 if (headers.isNotEmpty()) setDefaultRequestProperties(headers)
             }
@@ -243,7 +336,9 @@ fun TvPlayerScreen(
         val itemBuilder = MediaItem.Builder().setUri(stream.url)
         val lower = stream.url.lowercase()
         when {
-            lower.contains(".m3u8") -> itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            forceHlsMime || lower.contains(".m3u8") || lower.contains("mpegurl") -> {
+                itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            }
             lower.contains(".mpd") -> itemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
             lower.startsWith("rtsp://") -> itemBuilder.setMimeType(MimeTypes.APPLICATION_RTSP)
         }
@@ -342,25 +437,38 @@ fun TvPlayerScreen(
                             color = Color.White,
                             textAlign = TextAlign.Center,
                         )
+                        val reasonText = streamError
+                        if (!reasonText.isNullOrBlank()) {
+                            Text(
+                                text = reasonText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.72f),
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = {
-                                    selectedStreamMode = -1
-                                    failedIndices = emptySet()
-                                    activeStreamIndex = 0
-                                    reloadNonce++
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                                shape = RoundedCornerShape(24.dp),
-                                modifier = Modifier.testTag("tv_switch_to_auto_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoMode,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.tv_switch_to_auto))
+                            if (channel.streams.size > 1) {
+                                Button(
+                                    onClick = {
+                                        selectedStreamMode = -1
+                                        failedIndices = emptySet()
+                                        activeStreamIndex = 0
+                                        reloadNonce++
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                    shape = RoundedCornerShape(24.dp),
+                                    modifier = Modifier.testTag("tv_switch_to_auto_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoMode,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(stringResource(R.string.tv_switch_to_auto))
+                                }
                             }
                             Surface(
                                 onClick = {
@@ -498,7 +606,7 @@ fun TvPlayerScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         val streamStatus = buildString {
-                            if (selectedStreamMode == -1) append("Auto · ")
+                            if (channel.streams.size > 1 && selectedStreamMode == -1) append("Auto · ")
                             append("Stream ${safeStreamIndex + 1}/${channel.streams.size.coerceAtLeast(1)}")
                             currentStream?.quality?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
                         }
@@ -527,23 +635,23 @@ fun TvPlayerScreen(
         }
     }
 
-    if (isFullscreen) {
-        videoSurface(modifier.fillMaxSize())
-        return
-    }
-
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding(),
+            .background(if (isFullscreen) Color.Black else MaterialTheme.colorScheme.background)
+            .then(if (isFullscreen) Modifier else Modifier.statusBarsPadding()),
     ) {
         videoSurface(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
+            if (isFullscreen) {
+                Modifier.fillMaxSize()
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+            }
         )
 
+        if (!isFullscreen) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
@@ -589,25 +697,27 @@ fun TvPlayerScreen(
                         }
                     }
 
-                    // Stream selector pills: Auto + Stream 1, Stream 2...
+                    // Stream selector pills: show exact real streams from playlist (Auto only when 2+ streams exist)
                     if (channel.streams.isNotEmpty()) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            item(key = "stream_auto") {
-                                val selected = selectedStreamMode == -1
-                                StreamSelectorChip(
-                                    label = "Auto",
-                                    selected = selected,
-                                    leadingIcon = Icons.Rounded.AutoMode,
-                                    onClick = {
-                                        selectedStreamMode = -1
-                                        failedIndices = emptySet()
-                                        activeStreamIndex = 0
-                                        reloadNonce++
-                                    },
-                                    testTag = "tv_stream_auto_chip",
-                                )
+                            if (channel.streams.size > 1) {
+                                item(key = "stream_auto") {
+                                    val selected = selectedStreamMode == -1
+                                    StreamSelectorChip(
+                                        label = "Auto",
+                                        selected = selected,
+                                        leadingIcon = Icons.Rounded.AutoMode,
+                                        onClick = {
+                                            selectedStreamMode = -1
+                                            failedIndices = emptySet()
+                                            activeStreamIndex = 0
+                                            reloadNonce++
+                                        },
+                                        testTag = "tv_stream_auto_chip",
+                                    )
+                                }
                             }
                             items(channel.streams.indices.toList(), key = { "stream_$it" }) { idx ->
                                 val link = channel.streams[idx]
@@ -695,6 +805,22 @@ fun TvPlayerScreen(
                 }
             }
         }
+        }
+    }
+}
+
+private fun friendlyTvError(error: PlaybackException, isGeoBlocked: Boolean): String {
+    if (isGeoBlocked) return "Geo-blocked in your region"
+    return when (error.errorCode) {
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "Channel link offline or blocked (HTTP error)"
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Connection timed out"
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED -> "Unsupported stream format"
+        PlaybackException.ERROR_CODE_DECODING_FAILED,
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED -> "Video codec not supported on device"
+        PlaybackException.ERROR_CODE_TIMEOUT -> "Stream timed out"
+        else -> "Stream offline or unreachable"
     }
 }
 

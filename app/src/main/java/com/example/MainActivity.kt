@@ -85,8 +85,8 @@ class MainActivity : ComponentActivity() {
             val systemDark = isSystemInDarkTheme()
             val resolvedDarkTheme = when (themeMode.lowercase()) {
                 "light" -> false
-                "dark" -> true
-                else -> systemDark
+                "system" -> systemDark
+                else -> true
             }
             StreambertTheme(darkTheme = resolvedDarkTheme) {
                 NetflikApp(viewModel = viewModel)
@@ -113,8 +113,11 @@ private val mainDestinations = listOf(
 fun NetflikApp(
     viewModel: MainViewModel = viewModel(),
 ) {
+    val startupReady by viewModel.startupReady.collectAsStateWithLifecycle()
+    val lastAppMode by viewModel.lastAppMode.collectAsStateWithLifecycle()
     var showSplash by rememberSaveable { mutableStateOf(true) }
     var isTvMode by rememberSaveable { mutableStateOf(false) }
+    var modeInitialized by rememberSaveable { mutableStateOf(false) }
     var modeTransitionTargetTv by remember { mutableStateOf<Boolean?>(null) }
     val navState = rememberCollapsibleNavState()
 
@@ -126,6 +129,9 @@ fun NetflikApp(
     val isLoadingHomeTab by viewModel.isLoadingHomeTab.collectAsStateWithLifecycle()
     val homeTabError by viewModel.homeTabError.collectAsStateWithLifecycle()
     val isRefreshingHome by viewModel.isRefreshingHome.collectAsStateWithLifecycle()
+    val homeDiscoverItems by viewModel.homeDiscoverItems.collectAsStateWithLifecycle()
+    val isLoadingMoreHome by viewModel.isLoadingMoreHome.collectAsStateWithLifecycle()
+    val hasMoreHomePages by viewModel.hasMoreHomePages.collectAsStateWithLifecycle()
     val moodBackdrops by viewModel.moodBackdrops.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
@@ -151,6 +157,13 @@ fun NetflikApp(
     val showTokenDialog by viewModel.showTokenDialog.collectAsStateWithLifecycle()
     val isSavingToken by viewModel.isSavingToken.collectAsStateWithLifecycle()
     val tokenError by viewModel.tokenError.collectAsStateWithLifecycle()
+
+    LaunchedEffect(startupReady, lastAppMode) {
+        if (startupReady && !modeInitialized) {
+            isTvMode = (lastAppMode == "tv")
+            modeInitialized = true
+        }
+    }
 
     LaunchedEffect(isTvMode) {
         if (isTvMode) {
@@ -218,6 +231,10 @@ fun NetflikApp(
                             onSearchTap = { switchTab(MainTab.SEARCH) },
                             onViewMore = viewModel::openSectionList,
                             onOpenTvMode = { modeTransitionTargetTv = true },
+                            discoverItems = homeDiscoverItems,
+                            isLoadingMore = isLoadingMoreHome,
+                            hasMorePages = hasMoreHomePages,
+                            onLoadMore = viewModel::loadMoreHomeContent,
                             onOpenTokenDialog = viewModel::openTokenDialog,
                             onSaveToken = viewModel::saveTmdbToken,
                             isSavingToken = isSavingToken,
@@ -460,20 +477,30 @@ fun NetflikApp(
             )
         }
 
-        // Pure-black opening splash where Netflik emerges from inside the red N
+        // Theme-aware opening splash matching the user's saved mode (TV or Movie)
         if (showSplash) {
-            NetflikSplashScreen(
-                onFinished = { showSplash = false },
-            )
+            if (startupReady) {
+                NetflikSplashScreen(
+                    isTvMode = isTvMode || lastAppMode == "tv",
+                    onFinished = { showSplash = false },
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                )
+            }
         }
 
-        // Cutout logo splash when transitioning between Movie Mode and TV Mode
+        // Theme-aware cutout logo splash when transitioning between Movie Mode and TV Mode
         val transitionTargetTv = modeTransitionTargetTv
         if (transitionTargetTv != null) {
             NetflikSplashScreen(
                 isTvMode = transitionTargetTv,
                 onMidpoint = {
                     isTvMode = transitionTargetTv
+                    viewModel.setLastAppMode(if (transitionTargetTv) "tv" else "movie")
                     if (transitionTargetTv) {
                         viewModel.loadTvChannels()
                     }

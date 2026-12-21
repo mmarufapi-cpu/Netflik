@@ -25,6 +25,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.ByteArrayInputStream
 
 object AdBlocker {
@@ -461,9 +464,12 @@ fun EmbedPlayerScreen(
     onHideCustomView: () -> Unit = {},
     onLoadError: (String) -> Unit = {},
 ) {
-    // Keep currentAllowedHost fresh whenever the user switches embed streams
+    // Keep currentAllowedHost fresh (normalized without leading www.) whenever the user switches embed streams
     val currentEmbedUrl by rememberUpdatedState(embedUrl)
-    val currentAllowedHost by rememberUpdatedState(Uri.parse(embedUrl).host?.lowercase())
+    val currentAllowedHost by rememberUpdatedState(
+        runCatching { Uri.parse(embedUrl).host?.lowercase()?.removePrefix("www.") }.getOrNull()
+    )
+    val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnAdBlocked by rememberUpdatedState(onAdBlocked)
     val currentOnProgressChanged by rememberUpdatedState(onProgressChanged)
     val currentOnPageReady by rememberUpdatedState(onPageReady)
@@ -641,6 +647,18 @@ fun EmbedPlayerScreen(
         }
     }
 
+    DisposableEffect(lifecycleOwner, webViewRef) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> webViewRef?.onPause()
+                Lifecycle.Event.ON_RESUME -> webViewRef?.onResume()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             webViewRef?.apply {
@@ -676,6 +694,11 @@ fun EmbedPlayerScreen(
                 settings.setSupportZoom(false)
                 settings.mediaPlaybackRequiresUserGesture = false
                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                // Some embed hosts reject WebView's default "; wv" token
+                val defaultUa = settings.userAgentString
+                if (!defaultUa.isNullOrBlank() && defaultUa.contains("; wv")) {
+                    settings.userAgentString = defaultUa.replace("; wv", "")
+                }
 
                 runCatching {
                     CookieManager.getInstance().setAcceptCookie(true)
@@ -738,7 +761,7 @@ fun EmbedPlayerScreen(
                             return false
                         }
                         val allowed = currentAllowedHost
-                        val blocked = allowed != null && !host.endsWith(allowed)
+                        val blocked = allowed != null && host != allowed && !host.endsWith(".$allowed")
                         if (blocked) {
                             currentOnAdBlocked()
                         }
@@ -756,7 +779,7 @@ fun EmbedPlayerScreen(
                             if (reqUrl.isBlank() || reqUrl == "about:blank") return
                             val reqHost = request.url?.host?.lowercase()
                             val allowed = currentAllowedHost
-                            if (allowed != null && reqHost != null && !reqHost.endsWith(allowed)) return
+                            if (allowed != null && reqHost != null && reqHost != allowed && !reqHost.endsWith(".$allowed")) return
                             val msg = error?.description?.toString().orEmpty().ifBlank { "Stream failed" }
                             view?.post { currentOnLoadError(msg) }
                         }
@@ -773,7 +796,7 @@ fun EmbedPlayerScreen(
                             if (reqUrl.isBlank() || reqUrl == "about:blank") return
                             val reqHost = request.url?.host?.lowercase()
                             val allowed = currentAllowedHost
-                            if (allowed != null && reqHost != null && !reqHost.endsWith(allowed)) return
+                            if (allowed != null && reqHost != null && reqHost != allowed && !reqHost.endsWith(".$allowed")) return
                             view?.post { currentOnLoadError("HTTP ${errorResponse?.statusCode}") }
                         }
                     }
@@ -784,7 +807,7 @@ fun EmbedPlayerScreen(
                         if (url.isNullOrBlank() || url == "about:blank") return
                         val finishedHost = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull()
                         val allowed = currentAllowedHost
-                        if (allowed != null && finishedHost != null && !finishedHost.endsWith(allowed)) return
+                        if (allowed != null && finishedHost != null && finishedHost != allowed && !finishedHost.endsWith(".$allowed")) return
                         view?.evaluateJavascript(AdBlocker.HIDE_OVERLAYS_JS, null)
                         view?.evaluateJavascript(AdBlocker.PLAYER_MENU_GUARD_JS, null)
                         view?.evaluateJavascript(PlayerTrackBridge.SIMPLIFY_MENUS_JS, null)

@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,9 +22,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -38,27 +41,34 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -124,6 +134,10 @@ fun HomeScreen(
     onSearchTap: () -> Unit,
     onViewMore: (String, List<MediaItem>) -> Unit = { _, _ -> },
     onOpenTvMode: () -> Unit = {},
+    discoverItems: List<MediaItem> = emptyList(),
+    isLoadingMore: Boolean = false,
+    hasMorePages: Boolean = true,
+    onLoadMore: () -> Unit = {},
     onOpenTokenDialog: () -> Unit,
     onSaveToken: (String) -> Unit,
     isSavingToken: Boolean = false,
@@ -281,6 +295,18 @@ fun HomeScreen(
                     "${activeTab.name}_${firstKey}_${heroItems.size}"
                 }
 
+                LaunchedEffect(listState, activeTab, hasMorePages, isLoadingMore) {
+                    snapshotFlow {
+                        val info = listState.layoutInfo
+                        val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                        lastVisible >= (info.totalItemsCount - 5).coerceAtLeast(1) && info.totalItemsCount > 1
+                    }.collect { nearEnd ->
+                        if (nearEnd && hasMorePages && !isLoadingMore) {
+                            onLoadMore()
+                        }
+                    }
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -400,6 +426,54 @@ fun HomeScreen(
                                     )
                                 }
                             }
+
+                            if (feed.nowPlayingMovies.isNotEmpty()) {
+                                item(key = "now_playing_movies") {
+                                    val title = "Now Playing in Theaters"
+                                    MediaSectionRow(
+                                        title = title,
+                                        items = feed.nowPlayingMovies,
+                                        onItemClick = onItemClick,
+                                        onViewMore = { onViewMore(title, feed.nowPlayingMovies) },
+                                    )
+                                }
+                            }
+
+                            if (feed.popularMovies.isNotEmpty()) {
+                                item(key = "popular_movies") {
+                                    val title = "Popular Movies"
+                                    MediaSectionRow(
+                                        title = title,
+                                        items = feed.popularMovies,
+                                        onItemClick = onItemClick,
+                                        onViewMore = { onViewMore(title, feed.popularMovies) },
+                                    )
+                                }
+                            }
+
+                            if (feed.airingTodayTv.isNotEmpty()) {
+                                item(key = "airing_today_tv") {
+                                    val title = "Airing Today"
+                                    MediaSectionRow(
+                                        title = title,
+                                        items = feed.airingTodayTv,
+                                        onItemClick = onItemClick,
+                                        onViewMore = { onViewMore(title, feed.airingTodayTv) },
+                                    )
+                                }
+                            }
+
+                            if (feed.popularTv.isNotEmpty()) {
+                                item(key = "popular_tv") {
+                                    val title = "Popular TV Shows"
+                                    MediaSectionRow(
+                                        title = title,
+                                        items = feed.popularTv,
+                                        onItemClick = onItemClick,
+                                        onViewMore = { onViewMore(title, feed.popularTv) },
+                                    )
+                                }
+                            }
                         } else if (isLoadingTab && tabFeed == null) {
                             items(3, key = { "tab_skeleton_$it" }) {
                                 TabSectionShimmerRow()
@@ -463,6 +537,70 @@ fun HomeScreen(
                                             )
                                         }
                                     }
+                                }
+                            }
+                        }
+
+                        // Infinite scroll 3-column explore grid for deep browsing on every category/tab
+                        if (discoverItems.isNotEmpty()) {
+                            item(key = "explore_header_${activeTab.name}") {
+                                val headerTitle = if (activeTab == HomeTab.ALL) {
+                                    stringResource(R.string.home_more_to_explore)
+                                } else {
+                                    stringResource(R.string.home_more_category, activeTab.label)
+                                }
+                                Text(
+                                    text = headerTitle,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(horizontal = 20.dp),
+                                )
+                            }
+                            val rows = discoverItems.chunked(3)
+                            items(
+                                items = rows,
+                                key = { row -> "exp_${activeTab.name}_${row.first().uniqueKey}" },
+                            ) { rowItems ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    rowItems.forEach { item ->
+                                        ExplorePosterCell(
+                                            item = item,
+                                            onClick = { onItemClick(item) },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                    repeat(3 - rowItems.size) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isLoadingMore) {
+                            item(key = "home_loading_more") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 18.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = MaterialTheme.colorScheme.primary,
+                                        strokeWidth = 2.4.dp,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = stringResource(R.string.home_loading_more),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }
@@ -610,6 +748,7 @@ private fun TabErrorCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NetflikHeroSection(
     items: List<MediaItem>,
@@ -623,16 +762,10 @@ private fun NetflikHeroSection(
     onOpenTvMode: () -> Unit,
     onOpenTokenDialog: () -> Unit,
 ) {
-    val tabsListState = rememberLazyListState()
+    var showMoreDropdown by remember { mutableStateOf(false) }
     var activeHeroItem by remember(filterKey, items) { mutableStateOf(items.firstOrNull()) }
     var activeHeroIndex by remember(filterKey, items.size) { mutableIntStateOf(0) }
     var pendingDotJump by remember(filterKey, items.size) { mutableStateOf<Pair<Int, Int>?>(null) }
-
-    LaunchedEffect(activeTab) {
-        runCatching {
-            tabsListState.animateScrollToItem(activeTab.ordinal)
-        }
-    }
 
     Box(
         modifier = Modifier
@@ -787,14 +920,14 @@ private fun NetflikHeroSection(
             }
         }
 
-        // Top dark scrim keeps wordmark, icons, 13-tab strip & TV Mode pill legible on all backdrops
+        // Top dark scrim keeps wordmark, icons & More button legible on all backdrops
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(198.dp)
+                .height(152.dp)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color.Black.copy(alpha = 0.86f), Color.Black.copy(alpha = 0.36f), Color.Transparent)
+                        colors = listOf(Color.Black.copy(alpha = 0.84f), Color.Black.copy(alpha = 0.30f), Color.Transparent)
                     )
                 )
         )
@@ -854,104 +987,198 @@ private fun NetflikHeroSection(
                 }
             }
 
-            // Scrollable exact 13-tab strict filter strip tucked tightly beneath the wordmark
-            LazyRow(
-                state = tabsListState,
-                contentPadding = PaddingValues(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                items(
-                    items = HomeTab.entries,
-                    key = { "hometab_${it.name}" },
-                ) { tab ->
-                    val selected = activeTab == tab
-                    val textColor by animateColorAsState(
-                        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.9f),
-                        animationSpec = tween(220),
-                        label = "tab_text_color",
-                    )
-                    val indicatorWidth by animateDpAsState(
-                        targetValue = if (selected) 26.dp else 0.dp,
-                        animationSpec = tween(240, easing = FastOutSlowInEasing),
-                        label = "tab_indicator_width",
-                    )
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onTabSelected(tab) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                            .testTag("home_tab_${tab.name.lowercase()}"),
-                    ) {
-                        Text(
-                            text = tab.label,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = textColor,
-                            maxLines = 1,
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Box(
-                            modifier = Modifier
-                                .width(indicatorWidth)
-                                .height(2.5.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(
-                                    if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
-                                ),
-                        )
-                    }
-                }
-            }
+            Spacer(modifier = Modifier.height(6.dp))
 
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // Compact TV Mode entry button directly underneath the category strip
+            // Single clean "More" dropdown button containing TV Mode + all 13 categories
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.Start,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Surface(
-                    onClick = onOpenTvMode,
-                    shape = RoundedCornerShape(22.dp),
-                    color = Color.Black.copy(alpha = 0.56f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
-                    modifier = Modifier.testTag("home_tv_mode_button"),
+                    onClick = { showMoreDropdown = true },
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color.Black.copy(alpha = 0.54f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                    modifier = Modifier.testTag("home_more_button"),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.LiveTv,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp),
-                        )
                         Text(
-                            text = stringResource(R.string.tv_mode_label),
-                            style = MaterialTheme.typography.labelLarge,
+                            text = stringResource(R.string.home_more_button),
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
                         )
+                        if (activeTab != HomeTab.ALL) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary),
+                            )
+                            Text(
+                                text = activeTab.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                         Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.8f),
-                            modifier = Modifier.size(16.dp),
+                            imageVector = Icons.Rounded.ExpandMore,
+                            contentDescription = "Open categories and TV Mode",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
                         )
+                    }
+                }
+            }
+        }
+
+        if (showMoreDropdown) {
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { showMoreDropdown = false },
+                sheetState = sheetState,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 18.dp)
+                        .padding(bottom = 18.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.home_more_sheet_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
+                    )
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(420.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        // Featured TV Mode entry right at top of the dropdown
+                        item(key = "dropdown_tv_mode") {
+                            Surface(
+                                onClick = {
+                                    showMoreDropdown = false
+                                    onOpenTvMode()
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("home_tv_mode_button"),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.LiveTv,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        Column {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.tv_mode_label),
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onBackground,
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(7.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primary),
+                                                )
+                                            }
+                                            Text(
+                                                text = stringResource(R.string.home_tv_mode_subtitle),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+
+                        items(HomeTab.entries, key = { "drop_${it.name}" }) { tab ->
+                            val selected = activeTab == tab
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                        else Color.Transparent
+                                    )
+                                    .clickable {
+                                        showMoreDropdown = false
+                                        onTabSelected(tab)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 13.dp)
+                                    .testTag("home_tab_${tab.name.lowercase()}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1090,5 +1317,80 @@ private fun NetflikHeroSection(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ExplorePosterCell(
+    item: MediaItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer),
+        ) {
+            SubcomposeAsyncImage(
+                model = item.posterUrl ?: item.backdropUrl,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                loading = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .shimmerEffect(),
+                    )
+                },
+                error = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = item.title.take(2).uppercase(),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (item.voteAverage > 0.0) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color.Black.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp),
+                ) {
+                    Text(
+                        text = "★ ${item.formattedRating}",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+        Text(
+            text = item.title,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

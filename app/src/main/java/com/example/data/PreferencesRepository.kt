@@ -32,6 +32,7 @@ class PreferencesRepository(private val context: Context) {
         val KEY_PROFILE_INDEX = intPreferencesKey("profile_index")
         val KEY_DARK_MODE = booleanPreferencesKey("dark_mode")
         val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        val KEY_LAST_MODE = stringPreferencesKey("last_app_mode")
         val KEY_TV_FAVORITES = stringPreferencesKey("tv_favorites_json")
         val KEY_TV_AUTO_SWITCH = booleanPreferencesKey("tv_auto_switch")
         val KEY_PREFERRED_AUDIO_LANG = stringPreferencesKey("preferred_audio_lang")
@@ -80,8 +81,13 @@ class PreferencesRepository(private val context: Context) {
         prefs[KEY_THEME_MODE] ?: when (prefs[KEY_DARK_MODE]) {
             false -> "light"
             true -> "dark"
-            null -> "system"
+            null -> "dark"
         }
+    }
+
+    val lastAppMode: Flow<String> = safeData.map { prefs ->
+        val raw = prefs[KEY_LAST_MODE]
+        if (raw == "tv") "tv" else "movie"
     }
 
     val tvFavorites: Flow<Set<String>> = safeData.map { prefs ->
@@ -129,6 +135,13 @@ class PreferencesRepository(private val context: Context) {
             prefs[KEY_THEME_MODE] = safe
             if (safe == "dark") prefs[KEY_DARK_MODE] = true
             if (safe == "light") prefs[KEY_DARK_MODE] = false
+        }
+    }
+
+    suspend fun setLastAppMode(mode: String) {
+        val safe = if (mode.equals("tv", ignoreCase = true)) "tv" else "movie"
+        context.streambertDataStore.edit { prefs ->
+            prefs[KEY_LAST_MODE] = safe
         }
     }
 

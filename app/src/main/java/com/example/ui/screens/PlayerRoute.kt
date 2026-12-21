@@ -375,7 +375,10 @@ fun PlayerRoute(
         if (embedUrl == null || allAutoFailed || isStreamConfirmedWorking) return@LaunchedEffect
 
         if (!isPageReady) {
-            delay(9500)
+            delay(6000)
+            if (isStreamConfirmedWorking || allAutoFailed) return@LaunchedEffect
+            probeSignal += 1
+            delay(7500)
             if (!isPageReady && !isStreamConfirmedWorking) {
                 if (isAutoMode) {
                     advanceAutoSource("timed out")

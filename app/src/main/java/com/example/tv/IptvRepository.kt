@@ -120,11 +120,21 @@ object M3uParser {
                 }
 
                 line.startsWith("#EXTVLCOPT:http-referrer=", ignoreCase = true) -> {
-                    currentReferrer = line.substringAfter('=').trim().takeIf { it.isNotBlank() }
+                    currentReferrer = line.substringAfter('=')
+                        .trim()
+                        .removeSurrounding("\"")
+                        .removeSurrounding("'")
+                        .trim()
+                        .takeIf { it.isNotBlank() }
                 }
 
                 line.startsWith("#EXTVLCOPT:http-user-agent=", ignoreCase = true) -> {
-                    currentUserAgent = line.substringAfter('=').trim().takeIf { it.isNotBlank() }
+                    currentUserAgent = line.substringAfter('=')
+                        .trim()
+                        .removeSurrounding("\"")
+                        .removeSurrounding("'")
+                        .trim()
+                        .takeIf { it.isNotBlank() }
                 }
 
                 !line.startsWith("#") && (

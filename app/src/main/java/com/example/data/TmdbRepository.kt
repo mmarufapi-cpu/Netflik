@@ -827,10 +827,14 @@ class TmdbRepository(
             val topDeferred = async { tmdbFetch("/movie/top_rated?page=$topPage") }
             val trendDeferred = async { tmdbFetch("/trending/movie/week?page=$primaryPage") }
             val popDeferred = async { tmdbFetch("/movie/popular?page=$primaryPage") }
+            val nowDeferred = async { tmdbFetch("/movie/now_playing?page=1") }
+            val upcomingDeferred = async { tmdbFetch("/movie/upcoming?page=1") }
 
             val topRes = topDeferred.await()
             val trendRes = trendDeferred.await()
             val popRes = popDeferred.await()
+            val nowRes = nowDeferred.await()
+            val upcomingRes = upcomingDeferred.await()
 
             if (topRes is ApiResult.MissingToken || trendRes is ApiResult.MissingToken || popRes is ApiResult.MissingToken) {
                 return@coroutineScope ApiResult.MissingToken
@@ -860,6 +864,22 @@ class TmdbRepository(
                 rngSeed + 3,
                 takeTopPool = 14,
             )
+            val nowPlayingMovies = rotateWithSeed(
+                (nowRes as? ApiResult.Success)?.data?.optJSONArray("results")
+                    ?.let { parseMediaList(it, forcedMediaType = "movie") }
+                    .orEmpty()
+                    .filter { it.isMovie },
+                rngSeed + 5,
+                takeTopPool = 14,
+            )
+            val upcomingMovies = rotateWithSeed(
+                (upcomingRes as? ApiResult.Success)?.data?.optJSONArray("results")
+                    ?.let { parseMediaList(it, forcedMediaType = "movie") }
+                    .orEmpty()
+                    .filter { it.isMovie },
+                rngSeed + 6,
+                takeTopPool = 14,
+            )
 
             if (topMovies.isEmpty() && trendingMovies.isEmpty() && popularMovies.isEmpty()) {
                 val msg = (trendRes as? ApiResult.Error)?.message
@@ -884,9 +904,11 @@ class TmdbRepository(
 
             val hero = buildHeroPool(trendingMovies + topMovies + popularMovies, rngSeed)
             val sections = buildList {
-                if (topMovies.isNotEmpty()) add(HomeTabSection("movie_top", "Top Rated Movies", topMovies))
+                if (nowPlayingMovies.isNotEmpty()) add(HomeTabSection("movie_now", "Now Playing", nowPlayingMovies))
                 if (trendingMovies.isNotEmpty()) add(HomeTabSection("movie_trending", "Trending Movies", trendingMovies))
+                if (topMovies.isNotEmpty()) add(HomeTabSection("movie_top", "Top Rated Movies", topMovies))
                 if (popularMovies.isNotEmpty()) add(HomeTabSection("movie_popular", "Popular Movies", popularMovies))
+                if (upcomingMovies.isNotEmpty()) add(HomeTabSection("movie_upcoming", "Upcoming Releases", upcomingMovies))
                 if (recMovies.isNotEmpty()) add(HomeTabSection("movie_rec", "Recommended Movies", recMovies))
             }
             return@coroutineScope ApiResult.Success(HomeTabFeedData(tab, hero, sections))
@@ -896,10 +918,14 @@ class TmdbRepository(
             val topDeferred = async { tmdbFetch("/tv/top_rated?page=$topPage") }
             val trendDeferred = async { tmdbFetch("/trending/tv/week?page=$primaryPage") }
             val popDeferred = async { tmdbFetch("/tv/popular?page=$primaryPage") }
+            val airingDeferred = async { tmdbFetch("/tv/airing_today?page=1") }
+            val onAirDeferred = async { tmdbFetch("/tv/on_the_air?page=1") }
 
             val topRes = topDeferred.await()
             val trendRes = trendDeferred.await()
             val popRes = popDeferred.await()
+            val airingRes = airingDeferred.await()
+            val onAirRes = onAirDeferred.await()
 
             if (topRes is ApiResult.MissingToken || trendRes is ApiResult.MissingToken || popRes is ApiResult.MissingToken) {
                 return@coroutineScope ApiResult.MissingToken
@@ -929,6 +955,22 @@ class TmdbRepository(
                 rngSeed + 3,
                 takeTopPool = 14,
             )
+            val airingTodayTv = rotateWithSeed(
+                (airingRes as? ApiResult.Success)?.data?.optJSONArray("results")
+                    ?.let { parseMediaList(it, forcedMediaType = "tv") }
+                    .orEmpty()
+                    .filter { !it.isMovie },
+                rngSeed + 5,
+                takeTopPool = 14,
+            )
+            val onAirTv = rotateWithSeed(
+                (onAirRes as? ApiResult.Success)?.data?.optJSONArray("results")
+                    ?.let { parseMediaList(it, forcedMediaType = "tv") }
+                    .orEmpty()
+                    .filter { !it.isMovie },
+                rngSeed + 6,
+                takeTopPool = 14,
+            )
 
             if (topTv.isEmpty() && trendingTv.isEmpty() && popularTv.isEmpty()) {
                 val msg = (trendRes as? ApiResult.Error)?.message
@@ -953,9 +995,11 @@ class TmdbRepository(
 
             val hero = buildHeroPool(trendingTv + topTv + popularTv, rngSeed)
             val sections = buildList {
-                if (topTv.isNotEmpty()) add(HomeTabSection("tv_top", "Top Rated TV Shows", topTv))
+                if (airingTodayTv.isNotEmpty()) add(HomeTabSection("tv_airing", "Airing Today", airingTodayTv))
                 if (trendingTv.isNotEmpty()) add(HomeTabSection("tv_trending", "Trending TV Shows", trendingTv))
+                if (topTv.isNotEmpty()) add(HomeTabSection("tv_top", "Top Rated TV Shows", topTv))
                 if (popularTv.isNotEmpty()) add(HomeTabSection("tv_popular", "Popular TV Shows", popularTv))
+                if (onAirTv.isNotEmpty()) add(HomeTabSection("tv_on_air", "Currently On Air", onAirTv))
                 if (recTv.isNotEmpty()) add(HomeTabSection("tv_rec", "Recommended TV Shows", recTv))
             }
             return@coroutineScope ApiResult.Success(HomeTabFeedData(tab, hero, sections))
@@ -1091,6 +1135,25 @@ class TmdbRepository(
         )
 
         val label = tab.label
+        val extraNewMovieRes = async {
+            tmdbFetch("/discover/movie?with_genres=$movieGenreParam$movieExclude&sort_by=primary_release_date.desc&vote_count.gte=20&page=1")
+        }
+        val extraNewTvRes = async {
+            tmdbFetch("/discover/tv?with_genres=$tvGenreParam$tvExclude&sort_by=first_air_date.desc&vote_count.gte=15&page=1")
+        }
+        val newMovies = (extraNewMovieRes.await() as? ApiResult.Success)?.data?.optJSONArray("results")
+            ?.let { parseMediaList(it, forcedMediaType = "movie") }
+            .orEmpty()
+            .filter { tab.matchesStrict(it) }
+        val newTv = (extraNewTvRes.await() as? ApiResult.Success)?.data?.optJSONArray("results")
+            ?.let { parseMediaList(it, forcedMediaType = "tv") }
+            .orEmpty()
+            .filter { tab.matchesStrict(it) }
+        val newReleases = interleaveLists(newMovies, newTv)
+        val criticallyAcclaimed = (finalTopMovies + topTv)
+            .sortedByDescending { it.voteAverage }
+            .distinctBy { it.uniqueKey }
+
         val sections = buildList {
             if (topMerged.isNotEmpty()) {
                 add(HomeTabSection("${tab.name}_top", "Top Rated $label", topMerged, showTypeBadge = true))
@@ -1101,12 +1164,96 @@ class TmdbRepository(
             if (trendTvShuffled.isNotEmpty()) {
                 add(HomeTabSection("${tab.name}_tv", "Trending $label Series", trendTvShuffled))
             }
+            if (newReleases.isNotEmpty()) {
+                add(HomeTabSection("${tab.name}_new", "New $label Releases", newReleases, showTypeBadge = true))
+            }
             if (popularMerged.isNotEmpty()) {
                 add(HomeTabSection("${tab.name}_popular", "Popular $label", popularMerged, showTypeBadge = true))
+            }
+            if (criticallyAcclaimed.isNotEmpty()) {
+                add(HomeTabSection("${tab.name}_acclaimed", "Critically Acclaimed $label", criticallyAcclaimed, showTypeBadge = true))
             }
         }
 
         ApiResult.Success(HomeTabFeedData(tab = tab, heroItems = hero, sections = sections))
+    }
+
+    suspend fun loadHomeDiscoverPage(
+        tab: HomeTab,
+        page: Int,
+        refreshSeed: Int = 0,
+    ): ApiResult<SearchPageResult> = coroutineScope {
+        if (!hasValidToken()) return@coroutineScope ApiResult.MissingToken
+        val safePage = page.coerceIn(1, 50)
+        when (tab) {
+            HomeTab.ALL -> getTrendingAllPage(page = safePage)
+            HomeTab.MOVIE -> {
+                val res = tmdbFetch("/discover/movie?sort_by=popularity.desc&page=$safePage")
+                when (res) {
+                    is ApiResult.MissingToken -> ApiResult.MissingToken
+                    is ApiResult.Error -> ApiResult.Error(res.message)
+                    is ApiResult.Success -> {
+                        val totalPages = res.data.optInt("total_pages", 1).coerceAtLeast(1)
+                        val items = res.data.optJSONArray("results")
+                            ?.let { parseMediaList(it, forcedMediaType = "movie") }
+                            .orEmpty()
+                        ApiResult.Success(SearchPageResult(items, safePage, safePage < totalPages && items.isNotEmpty()))
+                    }
+                }
+            }
+            HomeTab.TV_SHOW -> {
+                val res = tmdbFetch("/discover/tv?sort_by=popularity.desc&page=$safePage")
+                when (res) {
+                    is ApiResult.MissingToken -> ApiResult.MissingToken
+                    is ApiResult.Error -> ApiResult.Error(res.message)
+                    is ApiResult.Success -> {
+                        val totalPages = res.data.optInt("total_pages", 1).coerceAtLeast(1)
+                        val items = res.data.optJSONArray("results")
+                            ?.let { parseMediaList(it, forcedMediaType = "tv") }
+                            .orEmpty()
+                        ApiResult.Success(SearchPageResult(items, safePage, safePage < totalPages && items.isNotEmpty()))
+                    }
+                }
+            }
+            else -> {
+                val movieGenreParam = tab.movieGenreIds.joinToString("|")
+                val tvGenreParam = tab.tvGenreIds.joinToString("|")
+                val movieExclude = tab.excludeMovieGenres?.let { "&without_genres=$it" }.orEmpty()
+                val tvExclude = tab.excludeTvGenres?.let { "&without_genres=$it" }.orEmpty()
+                val mDef = async {
+                    tmdbFetch("/discover/movie?with_genres=$movieGenreParam$movieExclude&sort_by=popularity.desc&page=$safePage")
+                }
+                val tDef = async {
+                    tmdbFetch("/discover/tv?with_genres=$tvGenreParam$tvExclude&sort_by=popularity.desc&page=$safePage")
+                }
+                val mRes = mDef.await()
+                val tRes = tDef.await()
+                if (mRes is ApiResult.MissingToken || tRes is ApiResult.MissingToken) {
+                    return@coroutineScope ApiResult.MissingToken
+                }
+                val mPages = (mRes as? ApiResult.Success)?.data?.optInt("total_pages", 1) ?: 0
+                val tPages = (tRes as? ApiResult.Success)?.data?.optInt("total_pages", 1) ?: 0
+                val movies = (mRes as? ApiResult.Success)?.data?.optJSONArray("results")
+                    ?.let { parseMediaList(it, forcedMediaType = "movie") }
+                    .orEmpty()
+                    .filter { tab.matchesStrict(it) }
+                val tv = (tRes as? ApiResult.Success)?.data?.optJSONArray("results")
+                    ?.let { parseMediaList(it, forcedMediaType = "tv") }
+                    .orEmpty()
+                    .filter { tab.matchesStrict(it) }
+                if (movies.isEmpty() && tv.isEmpty() && mRes is ApiResult.Error && tRes is ApiResult.Error) {
+                    return@coroutineScope ApiResult.Error(mRes.message)
+                }
+                val merged = interleaveLists(movies, tv)
+                ApiResult.Success(
+                    SearchPageResult(
+                        items = merged,
+                        page = safePage,
+                        hasMorePages = safePage < maxOf(mPages, tPages, 1) && merged.isNotEmpty(),
+                    )
+                )
+            }
+        }
     }
 
     suspend fun discoverByGenre(movieGenreId: Int, tvGenreId: Int): ApiResult<List<MediaItem>> = coroutineScope {
@@ -1156,11 +1303,19 @@ class TmdbRepository(
         val trendingMoviesDeferred = async { getTrendingMovies(page = trendPage) }
         val trendingTvDeferred = async { getTrendingTv(page = trendPage) }
         val kidsDeferred = async { getKidsContent(page = kidsPage) }
+        val nowPlayingDeferred = async { tmdbFetch("/movie/now_playing?page=1") }
+        val popularMoviesDeferred = async { tmdbFetch("/movie/popular?page=$topPage") }
+        val popularTvDeferred = async { tmdbFetch("/tv/popular?page=$topPage") }
+        val airingTodayDeferred = async { tmdbFetch("/tv/airing_today?page=1") }
 
         val topRatedRes = topRatedDeferred.await()
         val trendingMoviesRes = trendingMoviesDeferred.await()
         val trendingTvRes = trendingTvDeferred.await()
         val kidsRes = kidsDeferred.await()
+        val nowPlayingRes = nowPlayingDeferred.await()
+        val popularMoviesRes = popularMoviesDeferred.await()
+        val popularTvRes = popularTvDeferred.await()
+        val airingTodayRes = airingTodayDeferred.await()
 
         if (topRatedRes is ApiResult.MissingToken ||
             trendingMoviesRes is ApiResult.MissingToken ||
@@ -1187,6 +1342,34 @@ class TmdbRepository(
         val kidsItems = rotateWithSeed(
             (kidsRes as? ApiResult.Success)?.data.orEmpty(),
             refreshSeed + 47,
+            takeTopPool = 14,
+        )
+        val nowPlayingMovies = rotateWithSeed(
+            (nowPlayingRes as? ApiResult.Success)?.data?.optJSONArray("results")
+                ?.let { parseMediaList(it, forcedMediaType = "movie") }
+                .orEmpty(),
+            refreshSeed + 53,
+            takeTopPool = 14,
+        )
+        val popularMovies = rotateWithSeed(
+            (popularMoviesRes as? ApiResult.Success)?.data?.optJSONArray("results")
+                ?.let { parseMediaList(it, forcedMediaType = "movie") }
+                .orEmpty(),
+            refreshSeed + 61,
+            takeTopPool = 14,
+        )
+        val popularTv = rotateWithSeed(
+            (popularTvRes as? ApiResult.Success)?.data?.optJSONArray("results")
+                ?.let { parseMediaList(it, forcedMediaType = "tv") }
+                .orEmpty(),
+            refreshSeed + 67,
+            takeTopPool = 14,
+        )
+        val airingTodayTv = rotateWithSeed(
+            (airingTodayRes as? ApiResult.Success)?.data?.optJSONArray("results")
+                ?.let { parseMediaList(it, forcedMediaType = "tv") }
+                .orEmpty(),
+            refreshSeed + 71,
             takeTopPool = 14,
         )
 
@@ -1225,6 +1408,10 @@ class TmdbRepository(
                 kidsItems = kidsItems,
                 recommended = recommended,
                 recommendedFromTitle = recommendationSeed?.title,
+                nowPlayingMovies = nowPlayingMovies,
+                popularMovies = popularMovies,
+                popularTv = popularTv,
+                airingTodayTv = airingTodayTv,
             )
         )
     }

@@ -22,18 +22,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.NetflikBlack
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Pure solid #000000 opening splash where the Netflik wordmark unfolds
- * from beside/inside the red folded "N" logo with zero background glow or texture.
+ * Theme-aware splash screen where the Netflik / Netflik TV wordmark unfolds
+ * from beside the red folded "N" logo. Adapts background and wordmark colors
+ * strictly to the user's active Light / Dark / System theme.
  */
 @Composable
 fun NetflikSplashScreen(
@@ -42,6 +45,15 @@ fun NetflikSplashScreen(
     isTvMode: Boolean = false,
     onMidpoint: (() -> Unit)? = null,
 ) {
+    val isDark = LocalIsDarkTheme.current
+    val bgColor = if (isDark) NetflikBlack else Color.White
+    val wordmarkRes = when {
+        isTvMode && isDark -> R.drawable.logo_netflik_tv
+        isTvMode && !isDark -> R.drawable.logo_netflik_tv_light
+        isDark -> R.drawable.logo_netflik_wordmark
+        else -> R.drawable.logo_netflik_wordmark_light
+    }
+
     val nScale = remember { Animatable(0.62f) }
     val nAlpha = remember { Animatable(0f) }
     val wordmarkReveal = remember { Animatable(0f) }
@@ -60,7 +72,7 @@ fun NetflikSplashScreen(
 
         wordmarkReveal.animateTo(1f, tween(durationMillis = 480, easing = FastOutSlowInEasing))
 
-        // Switch underlying mode behind the solid black splash right at full reveal
+        // Switch underlying mode behind the solid splash right at full reveal
         onMidpoint?.invoke()
 
         delay(340)
@@ -77,7 +89,7 @@ fun NetflikSplashScreen(
         modifier = modifier
             .fillMaxSize()
             .graphicsLayer { alpha = splashAlpha.value }
-            .background(NetflikBlack)
+            .background(bgColor)
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
@@ -122,9 +134,7 @@ fun NetflikSplashScreen(
             ) {
                 if (wordmarkReveal.value > 0.01f) {
                     Image(
-                        painter = painterResource(
-                            id = if (isTvMode) R.drawable.logo_netflik_tv else R.drawable.logo_netflik_wordmark
-                        ),
+                        painter = painterResource(id = wordmarkRes),
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier

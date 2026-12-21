@@ -101,6 +101,7 @@ import coil.ImageLoader
 import coil.compose.SubcomposeAsyncImage
 import coil.decode.SvgDecoder
 import com.example.R
+import com.example.ui.components.ShareAppDialog
 import com.example.ui.components.rememberCollapsibleNavState
 import com.example.ui.components.shimmerEffect
 import com.example.ui.screens.AppearanceSelectorRow
@@ -1011,6 +1012,8 @@ private fun TvSettingsTab(
     onToggleAutoSwitch: (Boolean) -> Unit,
     onBackToMovies: () -> Unit,
 ) {
+    val isDark = LocalIsDarkTheme.current
+    var showShareDialog by remember { mutableStateOf(false) }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -1030,7 +1033,9 @@ private fun TvSettingsTab(
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Image(
-                    painter = painterResource(id = R.drawable.logo_netflik_tv),
+                    painter = painterResource(
+                        id = if (isDark) R.drawable.logo_netflik_tv else R.drawable.logo_netflik_tv_light
+                    ),
                     contentDescription = "Netflik TV",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.height(26.dp),
@@ -1113,6 +1118,48 @@ private fun TvSettingsTab(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
             }
         }
+
+        item(key = "tv_share_friends") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showShareDialog = true }
+                    .testTag("tv_share_friends_row"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 17.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_share_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(R.string.settings_share_sub),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+            }
+        }
+    }
+
+    if (showShareDialog) {
+        ShareAppDialog(onDismiss = { showShareDialog = false })
     }
 }
 

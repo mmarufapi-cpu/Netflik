@@ -111,6 +111,10 @@ data class HomeFeedData(
     val kidsItems: List<MediaItem>,
     val recommended: List<MediaItem>,
     val recommendedFromTitle: String?,
+    val nowPlayingMovies: List<MediaItem> = emptyList(),
+    val popularMovies: List<MediaItem> = emptyList(),
+    val popularTv: List<MediaItem> = emptyList(),
+    val airingTodayTv: List<MediaItem> = emptyList(),
 )
 
 enum class HomeTab(

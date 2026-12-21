@@ -61,6 +61,7 @@ import com.example.R
 import com.example.player.StreamSources
 import com.example.ui.components.NetflikLockup
 import com.example.ui.components.NetflikNavIcons
+import com.example.ui.components.ShareAppDialog
 import com.example.ui.components.openTmdbTokenPage
 
 @Composable
@@ -83,6 +84,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     var showSourcePicker by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
+    var showShareDialog by remember { mutableStateOf(false) }
 
     val tokenStatusSub = when {
         customTokenSaved -> stringResource(R.string.token_status_saved)
@@ -187,6 +189,15 @@ fun SettingsScreen(
             )
         }
 
+        item(key = "setting_share") {
+            SettingsArrowRow(
+                title = stringResource(R.string.settings_share_title),
+                subtitle = stringResource(R.string.settings_share_sub),
+                onClick = { showShareDialog = true },
+                testTag = "settings_share_row",
+            )
+        }
+
         item(key = "setting_about") {
             SettingsArrowRow(
                 title = "About Netflik",
@@ -195,6 +206,10 @@ fun SettingsScreen(
                 testTag = "settings_about_row",
             )
         }
+    }
+
+    if (showShareDialog) {
+        ShareAppDialog(onDismiss = { showShareDialog = false })
     }
 
     if (showSourcePicker) {

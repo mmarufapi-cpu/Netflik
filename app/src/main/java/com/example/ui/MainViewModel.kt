@@ -80,8 +80,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val darkMode: StateFlow<Boolean> = prefsRepository.darkMode
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
-    val themeMode: StateFlow<String> = prefsRepository.themeMode
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "system")
+    private val _themeMode = MutableStateFlow("dark")
+    val themeMode: StateFlow<String> = _themeMode.asStateFlow()
+
+    private val _lastAppMode = MutableStateFlow("movie")
+    val lastAppMode: StateFlow<String> = _lastAppMode.asStateFlow()
+
+    private val _startupReady = MutableStateFlow(false)
+    val startupReady: StateFlow<Boolean> = _startupReady.asStateFlow()
 
     val tvFavorites: StateFlow<Set<String>> = prefsRepository.tvFavorites
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
@@ -166,12 +172,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _tvUiState = MutableStateFlow<TvUiState>(TvUiState.Loading)
     val tvUiState: StateFlow<TvUiState> = _tvUiState.asStateFlow()
 
+    private val _homeDiscoverItems = MutableStateFlow<List<MediaItem>>(emptyList())
+    val homeDiscoverItems: StateFlow<List<MediaItem>> = _homeDiscoverItems.asStateFlow()
+
+    private val _isLoadingMoreHome = MutableStateFlow(false)
+    val isLoadingMoreHome: StateFlow<Boolean> = _isLoadingMoreHome.asStateFlow()
+
+    private val _hasMoreHomePages = MutableStateFlow(true)
+    val hasMoreHomePages: StateFlow<Boolean> = _hasMoreHomePages.asStateFlow()
+
     private var homeRefreshSeed: Int = Random.nextInt(1, 100_000)
     private val tabFeedCache = mutableMapOf<HomeTab, HomeTabFeedData>()
+    private val tabDiscoverCache = mutableMapOf<HomeTab, MutableList<MediaItem>>()
+    private val tabDiscoverPage = mutableMapOf<HomeTab, Int>()
+    private val tabDiscoverHasMore = mutableMapOf<HomeTab, Boolean>()
 
     private var homeJob: Job? = null
     private var refreshJob: Job? = null
     private var homeTabJob: Job? = null
+    private var loadMoreHomeJob: Job? = null
     private var searchJob: Job? = null
     private var loadMoreSearchJob: Job? = null
     private var searchPaginationContext: TmdbRepository.SearchPaginationContext? = null
@@ -183,9 +202,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            val savedToken = prefsRepository.customTmdbToken.first()
+            val savedToken = runCatching { prefsRepository.customTmdbToken.first() }.getOrDefault("")
+            val savedMode = runCatching { prefsRepository.lastAppMode.first() }.getOrDefault("movie")
+            val savedTheme = runCatching { prefsRepository.themeMode.first() }.getOrDefault("dark")
+            _themeMode.value = savedTheme
+            _lastAppMode.value = savedMode
             tmdbRepository.updateCustomToken(savedToken)
+            _startupReady.value = true
+            if (savedMode == "tv") {
+                loadTvChannels()
+            }
             loadHome()
+        }
+        viewModelScope.launch {
+            prefsRepository.themeMode.collect { mode ->
+                _themeMode.value = mode
+            }
         }
     }
 
@@ -296,6 +328,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Advance seed so every pull-to-refresh surfaces fresh movies & shows
             homeRefreshSeed += Random.nextInt(1, 997)
             tabFeedCache.clear()
+            tabDiscoverCache.clear()
+            tabDiscoverPage.clear()
+            tabDiscoverHasMore.clear()
+            loadMoreHomeJob?.cancel()
+            _homeDiscoverItems.value = emptyList()
+            _hasMoreHomePages.value = true
+            _isLoadingMoreHome.value = false
 
             val seed = runCatching { prefsRepository.watchHistory.first().firstOrNull()?.item }.getOrNull()
             val currentTab = _activeHomeTab.value
@@ -383,6 +422,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_activeHomeTab.value == tab && (tab == HomeTab.ALL || _activeTabFeed.value != null)) return
         _activeHomeTab.value = tab
         _homeTabError.value = null
+        loadMoreHomeJob?.cancel()
+        _isLoadingMoreHome.value = false
+        _homeDiscoverItems.value = tabDiscoverCache[tab].orEmpty().toList()
+        _hasMoreHomePages.value = tabDiscoverHasMore[tab] ?: true
         if (tab == HomeTab.ALL) {
             homeTabJob?.cancel()
             _activeTabFeed.value = null
@@ -397,6 +440,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         loadTabFeed(tab, forceReload = false)
+    }
+
+    fun loadMoreHomeContent() {
+        val tab = _activeHomeTab.value
+        if (loadMoreHomeJob?.isActive == true || _isLoadingMoreHome.value) return
+        val canLoad = tabDiscoverHasMore[tab] ?: true
+        if (!canLoad) return
+        val currentPage = tabDiscoverPage[tab] ?: 1
+        val nextPage = currentPage + 1
+        loadMoreHomeJob = viewModelScope.launch {
+            _isLoadingMoreHome.value = true
+            when (val res = tmdbRepository.loadHomeDiscoverPage(tab, nextPage, homeRefreshSeed)) {
+                is ApiResult.Success -> {
+                    val bucket = tabDiscoverCache.getOrPut(tab) { mutableListOf() }
+                    val existingKeys = bucket.mapTo(HashSet(bucket.size)) { it.uniqueKey }
+                    val fresh = res.data.items.filter { existingKeys.add(it.uniqueKey) }
+                    bucket.addAll(fresh)
+                    tabDiscoverPage[tab] = res.data.page
+                    tabDiscoverHasMore[tab] = res.data.hasMorePages && fresh.isNotEmpty()
+                    if (_activeHomeTab.value == tab) {
+                        _homeDiscoverItems.value = bucket.toList()
+                        _hasMoreHomePages.value = tabDiscoverHasMore[tab] ?: false
+                    }
+                }
+                ApiResult.MissingToken -> {
+                    tabDiscoverHasMore[tab] = false
+                    if (_activeHomeTab.value == tab) _hasMoreHomePages.value = false
+                }
+                is ApiResult.Error -> {
+                    // Keep hasMore true so user can retry by scrolling again
+                }
+            }
+            if (_activeHomeTab.value == tab) {
+                _isLoadingMoreHome.value = false
+            }
+        }
     }
 
     fun retryActiveHomeTab() {
@@ -643,8 +722,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setThemeMode(mode: String) {
+        val safe = when (mode.lowercase()) {
+            "light" -> "light"
+            "dark" -> "dark"
+            else -> "system"
+        }
+        _themeMode.value = safe
         viewModelScope.launch {
-            prefsRepository.setThemeMode(mode)
+            prefsRepository.setThemeMode(safe)
+        }
+    }
+
+    fun setLastAppMode(mode: String) {
+        val safe = if (mode.equals("tv", ignoreCase = true)) "tv" else "movie"
+        _lastAppMode.value = safe
+        viewModelScope.launch {
+            prefsRepository.setLastAppMode(safe)
         }
     }
 
