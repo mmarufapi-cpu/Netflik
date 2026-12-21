@@ -154,6 +154,157 @@ object SearchFuzzyMatcher {
         "night", "day", "time", "life", "love", "dead", "star", "black",
     )
 
+    // Common misspellings across genres, languages, media words, and popular titles
+    private val commonTypoFixes: Map<String, String> = mapOf(
+        "horor" to "horror",
+        "horrer" to "horror",
+        "hrror" to "horror",
+        "comdy" to "comedy",
+        "comdey" to "comedy",
+        "comady" to "comedy",
+        "thriler" to "thriller",
+        "thrillr" to "thriller",
+        "acton" to "action",
+        "actin" to "action",
+        "aciton" to "action",
+        "romnce" to "romance",
+        "romanc" to "romance",
+        "romntic" to "romantic",
+        "drsma" to "drama",
+        "drma" to "drama",
+        "animaton" to "animation",
+        "animtion" to "animation",
+        "anmation" to "animation",
+        "documentry" to "documentary",
+        "documntary" to "documentary",
+        "fantsy" to "fantasy",
+        "fantcy" to "fantasy",
+        "mystry" to "mystery",
+        "mistary" to "mystery",
+        "advnture" to "adventure",
+        "adventer" to "adventure",
+        "scfy" to "scifi",
+        "sify" to "scifi",
+        "scify" to "scifi",
+        "carton" to "cartoon",
+        "anmie" to "anime",
+        "animie" to "anime",
+        "korian" to "korean",
+        "koren" to "korean",
+        "bangl" to "bangla",
+        "bengli" to "bengali",
+        "bngla" to "bangla",
+        "hndi" to "hindi",
+        "hindee" to "hindi",
+        "bolywood" to "bollywood",
+        "bollywod" to "bollywood",
+        "holywood" to "hollywood",
+        "hollywod" to "hollywood",
+        "jpanese" to "japanese",
+        "japnese" to "japanese",
+        "chines" to "chinese",
+        "spnish" to "spanish",
+        "turksh" to "turkish",
+        "englsh" to "english",
+        "movi" to "movie",
+        "moive" to "movie",
+        "mvoie" to "movie",
+        "moivs" to "movies",
+        "movis" to "movies",
+        "flim" to "film",
+        "seris" to "series",
+        "sereis" to "series",
+        "seres" to "series",
+        "shwo" to "show",
+        "avengars" to "avengers",
+        "avngers" to "avengers",
+        "avnegers" to "avengers",
+        "avengres" to "avengers",
+        "avengerz" to "avengers",
+        "domsdy" to "doomsday",
+        "doomsdy" to "doomsday",
+        "spidermn" to "spider man",
+        "spidrman" to "spider man",
+        "spiedrman" to "spider man",
+        "spiderman" to "spider man",
+        "batmn" to "batman",
+        "btman" to "batman",
+        "suprman" to "superman",
+        "supeman" to "superman",
+        "ironmn" to "iron man",
+        "deadpol" to "deadpool",
+        "dedpool" to "deadpool",
+        "wolveirne" to "wolverine",
+        "wolvrn" to "wolverine",
+        "intersteler" to "interstellar",
+        "interstelar" to "interstellar",
+        "intrstellar" to "interstellar",
+        "incepshon" to "inception",
+        "incption" to "inception",
+        "opnheimer" to "oppenheimer",
+        "openheimer" to "oppenheimer",
+        "strnger" to "stranger",
+        "strangr" to "stranger",
+        "brakng" to "breaking",
+        "breking" to "breaking",
+        "jrasic" to "jurassic",
+        "jurasc" to "jurassic",
+        "poter" to "potter",
+        "wik" to "wick",
+        "jokr" to "joker",
+        "squd" to "squid",
+        "thron" to "thrones",
+        "hiest" to "heist",
+        "mony" to "money",
+        "prision" to "prison",
+        "wednsday" to "wednesday",
+        "peky" to "peaky",
+        "blndrs" to "blinders",
+        "sherlok" to "sherlock",
+        "frends" to "friends",
+        "avatr" to "avatar",
+        "gladiatr" to "gladiator",
+        "titanik" to "titanic",
+        "nruto" to "naruto",
+        "slayr" to "slayer",
+        "atack" to "attack",
+        "titn" to "titan",
+        "lki" to "loki",
+        "drgn" to "dragon",
+        "kfg" to "kgf",
+        "pushp" to "pushpa",
+        "jwan" to "jawan",
+        "pathan" to "pathaan",
+        "dngal" to "dangal",
+        "bahubli" to "baahubali",
+    )
+
+    fun applyTypoCorrections(normalized: String): String {
+        if (normalized.isBlank()) return ""
+        return normalized
+            .split(" ")
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { tok -> commonTypoFixes[tok] ?: tok }
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun <T> fuzzyMatchKey(token: String, keys: Collection<String>, minSimilarity: Double = 0.78): String? {
+        if (token.length < 4) return null
+        var bestKey: String? = null
+        var bestScore = minSimilarity
+        for (key in keys) {
+            if (key.length < 4) continue
+            if (kotlin.math.abs(key.length - token.length) > 2) continue
+            val s = similarity(token, key)
+            if (s >= bestScore) {
+                bestScore = s
+                bestKey = key
+            }
+        }
+        return bestKey
+    }
+
     fun normalizeQuery(raw: String): String {
         return raw.lowercase()
             .replace("sci-fi", "scifi")
@@ -187,7 +338,8 @@ object SearchFuzzyMatcher {
             )
         }
 
-        val tokens = normalized.split(" ").filter { it.isNotBlank() }
+        val corrected = applyTypoCorrections(normalized)
+        val tokens = corrected.split(" ").filter { it.isNotBlank() }
 
         var hasMovie = false
         var hasTv = false
@@ -213,21 +365,50 @@ object SearchFuzzyMatcher {
             } else if (tok in tvTypeWords) {
                 hasTv = true
                 consumed = true
+            } else if (tok.length >= 4 && !consumed) {
+                if (fuzzyMatchKey<Unit>(tok, movieTypeWords, 0.80) != null) {
+                    hasMovie = true
+                    consumed = true
+                } else if (fuzzyMatchKey<Unit>(tok, tvTypeWords, 0.80) != null) {
+                    hasTv = true
+                    consumed = true
+                }
             }
 
-            languageAliases[tok]?.let { (code, label) ->
+            val exactLang = languageAliases[tok]
+            if (exactLang != null) {
                 if (languageCode == null) {
-                    languageCode = code
-                    languageLabel = label
+                    languageCode = exactLang.first
+                    languageLabel = exactLang.second
                 }
                 consumed = true
+            } else if (!consumed && tok.length >= 5) {
+                fuzzyMatchKey<Unit>(tok, languageAliases.keys, 0.80)?.let { matchedKey ->
+                    languageAliases[matchedKey]?.let { (code, label) ->
+                        if (languageCode == null) {
+                            languageCode = code
+                            languageLabel = label
+                        }
+                        consumed = true
+                    }
+                }
             }
 
-            genreAliases[tok]?.let { alias ->
-                movieGenres.addAll(alias.movieIds)
-                tvGenres.addAll(alias.tvIds)
-                genreLabels.add(alias.label)
+            val exactGenre = genreAliases[tok]
+            if (exactGenre != null) {
+                movieGenres.addAll(exactGenre.movieIds)
+                tvGenres.addAll(exactGenre.tvIds)
+                genreLabels.add(exactGenre.label)
                 consumed = true
+            } else if (!consumed && tok.length >= 5) {
+                fuzzyMatchKey<Unit>(tok, genreAliases.keys, 0.78)?.let { matchedKey ->
+                    genreAliases[matchedKey]?.let { alias ->
+                        movieGenres.addAll(alias.movieIds)
+                        tvGenres.addAll(alias.tvIds)
+                        genreLabels.add(alias.label)
+                        consumed = true
+                    }
+                }
             }
 
             if (tok in fillerWords) {
@@ -280,6 +461,7 @@ object SearchFuzzyMatcher {
         if (normalized.isBlank()) return emptyList()
 
         val stripped = stripFillerWords(normalized)
+        val corrected = applyTypoCorrections(stripped)
         val candidates = LinkedHashSet<String>()
 
         fun addCandidate(q: String) {
@@ -289,10 +471,11 @@ object SearchFuzzyMatcher {
             }
         }
 
+        if (corrected != stripped) addCandidate(corrected)
         if (stripped != normalized) addCandidate(stripped)
 
-        val collapsed = collapseRepeatedLetters(stripped)
-        if (collapsed != stripped) addCandidate(collapsed)
+        val collapsed = collapseRepeatedLetters(corrected)
+        if (collapsed != corrected) addCandidate(collapsed)
 
         val tokens = stripped.split(" ").filter { it.length >= 2 }
         for (token in tokens) {
@@ -337,7 +520,29 @@ object SearchFuzzyMatcher {
             addCandidate(primaryWord.drop(2))
         }
 
-        return candidates.toList().take(8)
+        return candidates.toList().take(10)
+    }
+
+    /**
+     * Finds the strongest matching known title from the in-memory catalog to correct heavy typos
+     * (e.g., "avnegers domsdy" -> "Avengers: Doomsday").
+     */
+    fun findBestTitleCorrection(rawQuery: String, catalog: List<MediaItem>): String? {
+        val cleaned = stripFillerWords(applyTypoCorrections(normalizeQuery(rawQuery)))
+        if (cleaned.length < 3 || catalog.isEmpty()) return null
+        var bestTitle: String? = null
+        var bestScore = 0.0
+        var bestPop = 0.0
+        for (item in catalog) {
+            val s = scoreMatch(cleaned, item.title)
+            if (s >= 0.58 && (s > bestScore || (s == bestScore && item.popularity > bestPop))) {
+                bestScore = s
+                bestPop = item.popularity
+                bestTitle = item.title
+            }
+        }
+        val normTitle = bestTitle?.let(::normalizeQuery).orEmpty()
+        return if (bestTitle != null && normTitle != normalizeQuery(rawQuery)) bestTitle else null
     }
 
     /**
@@ -469,31 +674,38 @@ object SearchFuzzyMatcher {
     private fun similarity(a: String, b: String): Double {
         val maxLen = max(a.length, b.length)
         if (maxLen == 0) return 1.0
-        val dist = levenshtein(a, b)
+        val dist = damerauLevenshtein(a, b)
         return (1.0 - dist.toDouble() / maxLen.toDouble()).coerceIn(0.0, 1.0)
     }
 
-    private fun levenshtein(a: String, b: String): Int {
+    /**
+     * Optimal String Alignment (Damerau-Levenshtein) treats adjacent transpositions
+     * (e.g., "spiedr" -> "spider", "moive" -> "movie") as a single typo instead of two.
+     */
+    private fun damerauLevenshtein(a: String, b: String): Int {
         if (a == b) return 0
         if (a.isEmpty()) return b.length
         if (b.isEmpty()) return a.length
 
-        var prev = IntArray(b.length + 1) { it }
-        var curr = IntArray(b.length + 1)
+        val n = a.length
+        val m = b.length
+        val d = Array(n + 1) { IntArray(m + 1) }
+        for (i in 0..n) d[i][0] = i
+        for (j in 0..m) d[0][j] = j
 
-        for (i in a.indices) {
-            curr[0] = i + 1
-            for (j in b.indices) {
-                val cost = if (a[i] == b[j]) 0 else 1
-                curr[j + 1] = min(
-                    min(curr[j] + 1, prev[j + 1] + 1),
-                    prev[j] + cost,
+        for (i in 1..n) {
+            for (j in 1..m) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                var best = min(
+                    min(d[i - 1][j] + 1, d[i][j - 1] + 1),
+                    d[i - 1][j - 1] + cost,
                 )
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                    best = min(best, d[i - 2][j - 2] + 1)
+                }
+                d[i][j] = best
             }
-            val tmp = prev
-            prev = curr
-            curr = tmp
         }
-        return prev[b.length]
+        return d[n][m]
     }
 }

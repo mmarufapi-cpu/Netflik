@@ -77,6 +77,7 @@ import com.example.data.MediaDetail
 import com.example.data.MediaItem
 import com.example.ui.components.DetailSkeletonView
 import com.example.ui.components.ErrorStateView
+import com.example.ui.components.NetflikCornerBadge
 import com.example.ui.components.NetflikWordmark
 import com.example.ui.components.TokenMissingState
 import com.example.ui.components.shimmerEffect
@@ -89,6 +90,7 @@ sealed interface DetailUiState {
     data class Success(
         val detail: MediaDetail,
         val recommendations: List<MediaItem>,
+        val isLoadingRecommendations: Boolean = false,
         val selectedSeason: Int = 1,
         val episodes: List<EpisodeItem> = emptyList(),
         val isLoadingEpisodes: Boolean = false,
@@ -420,8 +422,8 @@ fun DetailScreen(
                     }
                 }
 
-                // 3-column You May Also Like grid
-                if (state.recommendations.isNotEmpty()) {
+                // 3-column You May Also Like grid with smooth shimmer while loading
+                if (state.isLoadingRecommendations || state.recommendations.isNotEmpty()) {
                     item(key = "detail_recs") {
                         Text(
                             text = stringResource(R.string.section_more_like_this),
@@ -430,45 +432,77 @@ fun DetailScreen(
                             modifier = Modifier.padding(horizontal = 20.dp),
                         )
                         Spacer(modifier = Modifier.height(12.dp))
-                        Column(
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            state.recommendations.take(6).chunked(3).forEach { rowItems ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    rowItems.forEach { rec ->
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(104.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                                .clickable { onRecommendationClick(rec) }
-                                                .testTag("rec_card_${rec.uniqueKey}"),
-                                        ) {
-                                            SubcomposeAsyncImage(
-                                                model = rec.backdropUrl ?: rec.posterUrl,
-                                                contentDescription = rec.title,
-                                                contentScale = ContentScale.Crop,
-                                                loading = {
-                                                    Box(modifier = Modifier.fillMaxSize().shimmerEffect())
-                                                },
-                                                error = {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .fillMaxSize()
-                                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                                    )
-                                                },
-                                                modifier = Modifier.fillMaxSize(),
+                        if (state.isLoadingRecommendations && state.recommendations.isEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .padding(horizontal = 20.dp)
+                                    .testTag("recommendations_shimmer"),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                repeat(2) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        repeat(3) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(104.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .shimmerEffect(),
                                             )
                                         }
                                     }
-                                    repeat(3 - rowItems.size) {
-                                        Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 20.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                state.recommendations.take(6).chunked(3).forEach { rowItems ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        rowItems.forEach { rec ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(104.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                                    .clickable { onRecommendationClick(rec) }
+                                                    .testTag("rec_card_${rec.uniqueKey}"),
+                                            ) {
+                                                SubcomposeAsyncImage(
+                                                    model = rec.backdropUrl ?: rec.posterUrl,
+                                                    contentDescription = rec.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    loading = {
+                                                        Box(modifier = Modifier.fillMaxSize().shimmerEffect())
+                                                    },
+                                                    error = {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxSize()
+                                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                                        )
+                                                    },
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                                NetflikCornerBadge(
+                                                    heightDp = 12,
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopStart)
+                                                        .padding(5.dp),
+                                                )
+                                            }
+                                        }
+                                        repeat(3 - rowItems.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }

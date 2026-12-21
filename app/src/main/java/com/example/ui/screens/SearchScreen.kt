@@ -68,6 +68,7 @@ import com.example.R
 import com.example.data.MediaItem
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.MediaGridCard
+import com.example.ui.components.NetflikCornerBadge
 import com.example.ui.components.SearchSkeletonView
 import com.example.ui.components.TokenMissingState
 import com.example.ui.components.shimmerEffect
@@ -346,6 +347,12 @@ fun SearchScreen(
                                         contentDescription = item.title,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
+                                    )
+                                    NetflikCornerBadge(
+                                        heightDp = 9,
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(3.dp),
                                     )
                                 }
                                 Text(

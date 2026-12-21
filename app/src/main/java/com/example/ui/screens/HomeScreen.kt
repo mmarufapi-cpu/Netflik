@@ -101,6 +101,7 @@ import com.example.ui.components.ContinueWatchingCard
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.HomeSkeletonView
 import com.example.ui.components.MediaSectionRow
+import com.example.ui.components.NetflikCornerBadge
 import com.example.ui.components.NetflikWordmark
 import com.example.ui.components.TokenMissingState
 import com.example.ui.components.shimmerEffect
@@ -987,53 +988,103 @@ private fun NetflikHeroSection(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(2.dp))
 
-            // Single clean "More" dropdown button containing TV Mode + all 13 categories
+            // Original top tab bar: All | TV Show | Movies | Kids | More ⌄ (all perfectly aligned on one baseline)
+            val primaryTabs = remember {
+                listOf(
+                    HomeTab.ALL to "All",
+                    HomeTab.TV_SHOW to "TV Show",
+                    HomeTab.MOVIE to "Movies",
+                    HomeTab.KIDS to "Kids",
+                )
+            }
+            val isSubCategoryActive = remember(activeTab) {
+                activeTab != HomeTab.ALL &&
+                    activeTab != HomeTab.TV_SHOW &&
+                    activeTab != HomeTab.MOVIE &&
+                    activeTab != HomeTab.KIDS
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(44.dp)
                     .padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Surface(
-                    onClick = { showMoreDropdown = true },
-                    shape = RoundedCornerShape(24.dp),
-                    color = Color.Black.copy(alpha = 0.54f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
-                    modifier = Modifier.testTag("home_more_button"),
+                primaryTabs.forEach { (tab, label) ->
+                    val selected = activeTab == tab
+                    Box(
+                        modifier = Modifier
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onTabSelected(tab) }
+                            .padding(horizontal = 4.dp)
+                            .testTag("home_tab_${tab.name.lowercase()}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) MaterialTheme.colorScheme.primary else Color.White,
+                            fontSize = 15.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                        if (selected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 7.dp)
+                                    .width(26.dp)
+                                    .height(2.5.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(MaterialTheme.colorScheme.primary),
+                            )
+                        }
+                    }
+                }
+
+                // "More ⌄" dropdown aligned on the exact same 44.dp row & vertical centerline
+                Box(
+                    modifier = Modifier
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showMoreDropdown = true }
+                        .padding(horizontal = 4.dp)
+                        .testTag("home_more_button"),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Row(
-                        modifier = Modifier.padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
                             text = stringResource(R.string.home_more_button),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
+                            color = if (isSubCategoryActive) MaterialTheme.colorScheme.primary else Color.White,
+                            fontSize = 15.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = if (isSubCategoryActive) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
                         )
-                        if (activeTab != HomeTab.ALL) {
-                            Box(
-                                modifier = Modifier
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary),
-                            )
-                            Text(
-                                text = activeTab.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
                         Icon(
                             imageVector = Icons.Rounded.ExpandMore,
                             contentDescription = "Open categories and TV Mode",
-                            tint = Color.White,
+                            tint = if (isSubCategoryActive) MaterialTheme.colorScheme.primary else Color.White,
                             modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    if (isSubCategoryActive) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 7.dp)
+                                .width(26.dp)
+                                .height(2.5.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(MaterialTheme.colorScheme.primary),
                         )
                     }
                 }
@@ -1366,6 +1417,12 @@ private fun ExplorePosterCell(
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
+            )
+            NetflikCornerBadge(
+                heightDp = 13,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp),
             )
             if (item.voteAverage > 0.0) {
                 Surface(

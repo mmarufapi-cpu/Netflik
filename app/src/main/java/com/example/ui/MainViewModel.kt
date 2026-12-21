@@ -843,20 +843,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val recsDeferred = async { tmdbRepository.getRecommendations(item.mediaType, item.id) }
 
             val detailRes = detailDeferred.await()
-            val recsRes = recsDeferred.await()
 
             when (detailRes) {
                 ApiResult.MissingToken -> _detailState.value = DetailUiState.MissingToken
                 is ApiResult.Error -> _detailState.value = DetailUiState.Error(detailRes.message)
                 is ApiResult.Success -> {
                     val detail = detailRes.data
-                    val recommendations = (recsRes as? ApiResult.Success)?.data.orEmpty()
                     val firstSeason = detail.seasons.firstOrNull()?.seasonNumber ?: 1
                     val shouldLoadEpisodes = !detail.item.isMovie && detail.seasons.isNotEmpty()
 
                     _detailState.value = DetailUiState.Success(
                         detail = detail,
-                        recommendations = recommendations,
+                        recommendations = emptyList(),
+                        isLoadingRecommendations = true,
                         selectedSeason = firstSeason,
                         isLoadingEpisodes = shouldLoadEpisodes,
                     )
@@ -864,6 +863,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (shouldLoadEpisodes) {
                         loadSeasonEpisodes(detail.item.id, firstSeason)
                     }
+
+                    val recsStart = System.currentTimeMillis()
+                    val recsRes = recsDeferred.await()
+                    val elapsed = System.currentTimeMillis() - recsStart
+                    if (elapsed < 260L) {
+                        delay(260L - elapsed)
+                    }
+                    val latest = _detailState.value as? DetailUiState.Success ?: return@launch
+                    if (latest.detail.item.uniqueKey != detail.item.uniqueKey) return@launch
+                    val recommendations = (recsRes as? ApiResult.Success)?.data.orEmpty()
+                    _detailState.value = latest.copy(
+                        recommendations = recommendations,
+                        isLoadingRecommendations = false,
+                    )
                 }
             }
         }

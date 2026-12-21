@@ -259,16 +259,34 @@ class TmdbRepository(
         val hasMorePages: Boolean,
     )
 
+    private val titleIndex = ConcurrentHashMap<String, MediaItem>()
+
     @Volatile
     private var cachedCatalog: List<MediaItem> = emptyList()
 
     @Volatile
     private var cachedCatalogAt: Long = 0L
 
+    private fun indexItem(item: MediaItem) {
+        if (titleIndex.size > 450) {
+            val iterator = titleIndex.keys.iterator()
+            var removed = 0
+            while (iterator.hasNext() && removed < 80) {
+                iterator.next()
+                iterator.remove()
+                removed++
+            }
+        }
+        titleIndex[item.uniqueKey] = item
+    }
+
     private suspend fun getFuzzyCatalog(): List<MediaItem> = coroutineScope {
         val now = System.currentTimeMillis()
         if (cachedCatalog.isNotEmpty() && now - cachedCatalogAt < 10 * 60 * 1000L) {
-            return@coroutineScope cachedCatalog
+            val combined = LinkedHashMap<String, MediaItem>(cachedCatalog.size + titleIndex.size)
+            cachedCatalog.forEach { combined.putIfAbsent(it.uniqueKey, it) }
+            titleIndex.values.forEach { combined.putIfAbsent(it.uniqueKey, it) }
+            return@coroutineScope combined.values.toList()
         }
         val d1 = async { tmdbFetch("/trending/all/week?page=1") }
         val d2 = async { tmdbFetch("/movie/popular?page=1") }
@@ -608,18 +626,37 @@ class TmdbRepository(
             personCreditKeys.add(it.uniqueKey)
         }
 
-        // Typo-tolerant fallback queries when results are still sparse
+        // Typo-tolerant fallback queries + live title-correction re-query when results are still sparse
+        var usedTypoCorrection = false
         if (collected.size < 6 && cleanedTerm.isNotBlank() && !intent.isPureDiscoveryQuery) {
-            val fallbacks = SearchFuzzyMatcher.buildFallbackQueries(cleanedTerm)
-            if (fallbacks.isNotEmpty()) {
-                val deferredResults = fallbacks.map { candidate ->
-                    async { searchMultiRaw(candidate, limit = 10) }
+            val localCatalog = if (titleIndex.size >= 15) titleIndex.values.toList() else getFuzzyCatalog()
+            val correctedTitle = SearchFuzzyMatcher.findBestTitleCorrection(trimmed, localCatalog)
+            if (correctedTitle != null) {
+                when (val correctedRes = searchMultiRaw(correctedTitle, limit = 15)) {
+                    is ApiResult.MissingToken -> return@coroutineScope ApiResult.MissingToken
+                    is ApiResult.Success -> if (correctedRes.data.isNotEmpty()) {
+                        correctedRes.data.forEach { collected.putIfAbsent(it.uniqueKey, it) }
+                        usedTypoCorrection = true
+                    }
+                    is ApiResult.Error -> Unit
                 }
-                for (deferred in deferredResults) {
-                    when (val res = deferred.await()) {
-                        is ApiResult.MissingToken -> return@coroutineScope ApiResult.MissingToken
-                        is ApiResult.Success -> res.data.forEach { collected.putIfAbsent(it.uniqueKey, it) }
-                        is ApiResult.Error -> Unit
+            }
+
+            if (collected.size < 6) {
+                val fallbacks = SearchFuzzyMatcher.buildFallbackQueries(cleanedTerm)
+                if (fallbacks.isNotEmpty()) {
+                    val deferredResults = fallbacks.map { candidate ->
+                        async { searchMultiRaw(candidate, limit = 10) }
+                    }
+                    for (deferred in deferredResults) {
+                        when (val res = deferred.await()) {
+                            is ApiResult.MissingToken -> return@coroutineScope ApiResult.MissingToken
+                            is ApiResult.Success -> if (res.data.isNotEmpty()) {
+                                res.data.forEach { collected.putIfAbsent(it.uniqueKey, it) }
+                                usedTypoCorrection = true
+                            }
+                            is ApiResult.Error -> Unit
+                        }
                     }
                 }
             }
@@ -645,7 +682,7 @@ class TmdbRepository(
             }
 
         var finalItems = ranked
-        var usedFuzzyFallback = false
+        var usedFuzzyFallback = usedTypoCorrection && primaryItems.size < 3
         var usedSmartDiscovery = discoveryKeys.isNotEmpty() || personCreditKeys.isNotEmpty()
         var smartLabel: String? = intent.summaryLabel
         var isEmptyWithSuggestions = false
@@ -1637,6 +1674,6 @@ class TmdbRepository(
             genreIds = genreIds,
             originalLanguage = obj.optString("original_language").takeIf { it.isNotBlank() && it != "null" },
             popularity = obj.optDouble("popularity", 0.0),
-        )
+        ).also(::indexItem)
     }
 }

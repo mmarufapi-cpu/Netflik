@@ -129,6 +129,27 @@ fun NetflikLockup(
 }
 
 @Composable
+fun NetflikCornerBadge(
+    modifier: Modifier = Modifier,
+    heightDp: Int = 15,
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(Color.Black.copy(alpha = 0.42f))
+            .padding(horizontal = 3.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.logo_netflik_n),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.height(heightDp.dp),
+        )
+    }
+}
+
+@Composable
 fun RatingBadge(
     rating: String,
     modifier: Modifier = Modifier,
@@ -245,12 +266,19 @@ fun MediaPosterCard(
             },
         )
 
+        NetflikCornerBadge(
+            heightDp = 14,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(6.dp),
+        )
+
         if (showTypeBadge) {
             Surface(
                 shape = RoundedCornerShape(6.dp),
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
-                    .align(Alignment.TopStart)
+                    .align(Alignment.TopEnd)
                     .padding(6.dp),
             ) {
                 Text(
@@ -331,12 +359,19 @@ fun MediaGridCard(
                 },
             )
 
+            NetflikCornerBadge(
+                heightDp = 15,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(7.dp),
+            )
+
             if (!badgeText.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = Color.White,
                     modifier = Modifier
-                        .align(Alignment.TopStart)
+                        .align(Alignment.TopEnd)
                         .padding(8.dp),
                 ) {
                     Text(
@@ -445,6 +480,12 @@ fun ContinueWatchingCard(
                             colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
                         )
                     )
+            )
+            NetflikCornerBadge(
+                heightDp = 14,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp),
             )
             Surface(
                 shape = RoundedCornerShape(50),
