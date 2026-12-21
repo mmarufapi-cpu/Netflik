@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,7 +18,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -25,8 +28,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -43,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -59,14 +66,14 @@ import com.example.ui.components.openTmdbTokenPage
 @Composable
 fun SettingsScreen(
     selectedProfileIndex: Int,
-    darkMode: Boolean,
+    themeMode: String,
     autoplayNext: Boolean,
     preferredSourceId: String,
     customTokenSaved: Boolean,
     hasDefaultToken: Boolean,
     recentSearchCount: Int,
     onSelectProfile: (Int) -> Unit,
-    onToggleDarkMode: (Boolean) -> Unit,
+    onSelectThemeMode: (String) -> Unit,
     onToggleAutoplay: (Boolean) -> Unit,
     onOpenTokenDialog: () -> Unit,
     onSelectDefaultSource: (String) -> Unit,
@@ -125,15 +132,10 @@ fun SettingsScreen(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
         }
 
-        item(key = "setting_dark_mode") {
-            SettingsSwitchRow(
-                title = stringResource(R.string.settings_dark_mode),
-                subtitle = stringResource(
-                    if (darkMode) R.string.settings_dark_mode_sub_on else R.string.settings_dark_mode_sub_off
-                ),
-                checked = darkMode,
-                onCheckedChange = onToggleDarkMode,
-                testTag = "settings_dark_mode_row",
+        item(key = "setting_appearance") {
+            AppearanceSelectorRow(
+                selectedMode = themeMode,
+                onSelectMode = onSelectThemeMode,
             )
         }
 
@@ -169,7 +171,7 @@ fun SettingsScreen(
 
         item(key = "setting_source") {
             SettingsArrowRow(
-                title = "Default player source",
+                title = "Default player stream",
                 subtitle = currentSourceLabel,
                 onClick = { showSourcePicker = true },
                 testTag = "settings_source_row",
@@ -199,7 +201,7 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showSourcePicker = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text("Default Source") },
+            title = { Text("Default Stream") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val autoSelected = preferredSourceId == AUTO_SOURCE_ID
@@ -228,7 +230,7 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    imageVector = Icons.Rounded.AutoMode,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp),
@@ -326,7 +328,7 @@ fun SettingsScreen(
             },
             text = {
                 Text(
-                    text = "Stream movies & TV shows using your own TMDB Read Access Token with built-in multi-source playback and ad blocking.",
+                    text = "Stream movies & TV shows using your own TMDB Read Access Token with built-in multi-stream playback and ad blocking.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -337,6 +339,87 @@ fun SettingsScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+fun AppearanceSelectorRow(
+    selectedMode: String,
+    onSelectMode: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val options = listOf(
+        Triple("light", stringResource(R.string.theme_light), Icons.Rounded.LightMode),
+        Triple("dark", stringResource(R.string.theme_dark), Icons.Rounded.DarkMode),
+        Triple("system", stringResource(R.string.theme_system), Icons.Rounded.SettingsBrightness),
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.settings_appearance_label),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                options.forEach { (id, label, icon) ->
+                    val selected = selectedMode.equals(id, ignoreCase = true)
+                    val bg by animateColorAsState(
+                        targetValue = if (selected) MaterialTheme.colorScheme.onBackground else Color.Transparent,
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        label = "theme_pill_bg",
+                    )
+                    val fg by animateColorAsState(
+                        targetValue = if (selected) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurface,
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        label = "theme_pill_fg",
+                    )
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(bg)
+                            .clickable { onSelectMode(id) }
+                            .testTag("theme_mode_$id"),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = fg,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = fg,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
     }
 }
 
@@ -403,10 +486,13 @@ private fun SettingsSwitchRow(
         },
         label = "switch_track",
     )
-    val knobOffset by animateDpAsState(
-        targetValue = if (checked) 21.dp else 3.dp,
-        label = "switch_knob",
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val knobOffsetPx by animateFloatAsState(
+        targetValue = with(density) { (if (checked) 21.dp else 3.dp).toPx() },
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "switch_knob_px",
     )
+    val topOffsetPx = with(density) { 3.dp.toPx() }
 
     Column(
         modifier = Modifier
@@ -444,7 +530,10 @@ private fun SettingsSwitchRow(
             ) {
                 Box(
                     modifier = Modifier
-                        .offset(x = knobOffset, y = 3.dp)
+                        .graphicsLayer {
+                            translationX = knobOffsetPx
+                            translationY = topOffsetPx
+                        }
                         .size(22.dp)
                         .clip(CircleShape)
                         .background(Color.White),

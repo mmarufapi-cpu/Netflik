@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TV</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap">
+<style>
+body{margin:0;background:#121212}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left;-webkit-tap-highlight-color:transparent}
+.noscroll::-webkit-scrollbar{display:none}
+.noscroll{scrollbar-width:none}
+@keyframes enter{from{opacity:0;transform:translateY(12px)}}
+@keyframes pop{from{opacity:0;transform:scale(0.7)}}
+@keyframes sheet{from{transform:translateY(100%)}}
+@keyframes fade{from{opacity:0}}
+@keyframes zoom{from{opacity:0;transform:scale(0.96)}}
+.view{animation:enter 0.36s cubic-bezier(0.22,1,0.36,1) backwards}
+.sheet{animation:sheet 0.38s cubic-bezier(0.32,0.72,0,1) backwards}
+.fade{animation:fade 0.25s ease backwards}
+.zoom{animation:zoom 0.38s cubic-bezier(0.22,1,0.36,1) backwards}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}}
+.rise{animation:rise 0.32s cubic-bezier(0.22,1,0.36,1) backwards}
+.popb{animation:pop 0.42s cubic-bezier(0.32,1.25,0.5,1) backwards}
+.grid>*{animation:pop 0.4s cubic-bezier(0.32,1.25,0.5,1) backwards}
+.grid>*:nth-child(4n+2){animation-delay:.04s}.grid>*:nth-child(4n+3){animation-delay:.08s}.grid>*:nth-child(4n){animation-delay:.12s}
+.press{transition:transform 0.16s ease}
+.press:active{transform:scale(0.92)}
+.fadetop{-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 22px);mask-image:linear-gradient(180deg,transparent 0,#000 22px)}
+@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+<div style="--bg: {{ th.bg }}; --sf: {{ th.sf }}; --ln: {{ th.ln }}; --sh: {{ th.sh }}; --tx: {{ th.tx }}; --tx2: {{ th.tx2 }}; --mut: {{ th.mut }}; --hd: {{ th.hd }}; --off: {{ th.off }}; --ring: {{ th.ring }}; position: relative; width: 390px; height: 844px; overflow: hidden; background: var(--bg); color: var(--tx); font-family: 'Schibsted Grotesk', Helvetica, Arial, sans-serif; transition: background 0.3s, color 0.3s">
+
+<sc-if value="{{ isLive }}" hint-placeholder-val="{{ true }}">
+<div class="view" style="position: absolute; inset: 0; display: flex; flex-direction: column; padding-top: 54px">
+<div style="padding: 0 20px; display: flex; align-items: baseline; justify-content: space-between"><div style="font-size: 32px; font-weight: 700; letter-spacing: -0.9px">Live TV</div><div style="font-size: 14px; color: var(--mut)">{{ countText }}</div></div>
+<div style="padding: 14px 20px 0; display: flex; gap: 10px">
+<div style="flex: 1; height: 46px; border-radius: 23px; background: var(--sf); display: flex; align-items: center; gap: 10px; padding: 0 16px">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--mut)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="M20 20l-4.8-4.8"></path></svg>
+<input type="text" value="{{ q }}" onInput="{{ setQ }}" placeholder="Search channels" aria-label="Search channels" style="flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: 16px; color: var(--tx)">
+<sc-if value="{{ hasQ }}" hint-placeholder-val="{{ false }}"><button type="button" onClick="{{ clearQ }}" aria-label="Clear" style="width: 22px; height: 22px; border-radius: 11px; background: var(--hd); display: flex; align-items: center; justify-content: center"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></sc-if>
+</div>
+<button type="button" onClick="{{ openFilter }}" class="press" aria-label="Filters" style="position: relative; width: 46px; height: 46px; border-radius: 23px; background: var(--sf); display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"></path><circle cx="16" cy="7" r="2.2"></circle><circle cx="8" cy="17" r="2.2"></circle></svg><span style="position: absolute; top: 8px; right: 8px; min-width: 16px; height: 16px; box-sizing: border-box; padding: 0 4px; border-radius: 8px; background: #E5322D; color: #FFFFFF; font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; border: 2px solid var(--bg); transform: scale({{ filterDot }}); transition: transform 0.25s cubic-bezier(0.32,1.25,0.5,1)">{{ filterCount }}</span></button>
+</div>
+<div class="noscroll" style="display: flex; gap: 8px; overflow-x: auto; padding: 14px 20px 0; flex: none">
+<sc-for list="{{ cats }}" as="c" hint-placeholder-count="6">
+<button type="button" onClick="{{ c.pick }}" class="press" style="flex: none; height: 34px; padding: 0 16px; border-radius: 17px; font-size: 14px; font-weight: 600; background: {{ c.bg }}; color: {{ c.fg }}; transition: background 0.25s, color 0.25s">{{ c.name }}</button>
+</sc-for>
+</div>
+<div class="noscroll fadetop" ref="{{ scroller }}" onScroll="{{ onScroll }}" style="flex: 1; overflow-y: auto; margin-top: 12px; padding: 22px 20px 130px">
+<sc-if value="{{ empty }}" hint-placeholder-val="{{ false }}"><div class="fade" style="margin-top: 60px; text-align: center; color: var(--mut); font-size: 15px; line-height: 22px">No channel matches.<br>Try another word or reset the filters.</div></sc-if>
+<div class="grid" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px 10px">
+<sc-for list="{{ channels }}" as="h" hint-placeholder-count="12">
+<button type="button" onClick="{{ h.open }}" class="press" style="display: flex; flex-direction: column; align-items: center; gap: 7px; text-align: center">
+<span style="position: relative; display: block; width: 76px; height: 76px"><img src="{{ h.logo }}" alt="" style="width: 76px; height: 76px; border-radius: 38px; display: block; box-shadow: 0 0 0 1px var(--ring)"><sc-if value="{{ h.hd }}" hint-placeholder-val="{{ false }}"><span style="position: absolute; right: -2px; bottom: 0; padding: 1px 5px; border-radius: 6px; background: var(--bg); color: var(--tx); font-size: 9px; font-weight: 700; border: 1.5px solid var(--ring)">HD</span></sc-if><sc-if value="{{ h.on }}" hint-placeholder-val="{{ false }}"><span style="position: absolute; right: 2px; top: 2px; width: 11px; height: 11px; border-radius: 6px; background: #E5322D; border: 2px solid var(--bg)"></span></sc-if></span>
+<span style="display: block; width: 80px; font-size: 12px; font-weight: 500; color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ h.name }}</span>
+</button>
+</sc-for>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isFav }}" hint-placeholder-val="{{ false }}">
+<div class="view noscroll" onScroll="{{ onScroll }}" style="position: absolute; inset: 0; overflow-y: auto; padding: 54px 20px 130px; box-sizing: border-box">
+<div style="font-size: 32px; font-weight: 700; letter-spacing: -0.9px">Favorites</div>
+<sc-if value="{{ favEmpty }}" hint-placeholder-val="{{ false }}"><div style="margin-top: 70px; text-align: center; color: var(--mut); font-size: 15px; line-height: 22px">No favorites yet.<br>Tap the star inside any channel.</div></sc-if>
+<div style="margin-top: 14px">
+<sc-for list="{{ favs }}" as="f" hint-placeholder-count="4">
+<button type="button" onClick="{{ f.open }}" class="press" style="display: flex; width: 100%; align-items: center; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--ln)"><img src="{{ f.logo }}" alt="" style="width: 52px; height: 52px; border-radius: 26px; box-shadow: 0 0 0 1px var(--ring)"><span style="flex: 1; min-width: 0"><span style="display: block; font-size: 16px; font-weight: 600">{{ f.name }}</span><span style="display: block; font-size: 13px; color: var(--mut)">{{ f.meta }}</span></span><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3.5v17l15-8.5z"></path></svg></button>
+</sc-for>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isSet }}" hint-placeholder-val="{{ false }}">
+<div class="view noscroll" style="position: absolute; inset: 0; overflow-y: auto; padding: 54px 20px 130px; box-sizing: border-box">
+<div style="font-size: 32px; font-weight: 700; letter-spacing: -0.9px">Settings</div>
+<div style="margin-top: 22px; font-size: 13px; font-weight: 600; color: var(--mut); letter-spacing: 0.6px">APPEARANCE</div>
+<div style="display: flex; gap: 4px; padding: 4px; border-radius: 22px; background: var(--sf); margin-top: 10px">
+<sc-for list="{{ themes }}" as="m" hint-placeholder-count="3">
+<button type="button" onClick="{{ m.pick }}" class="press" style="flex: 1; height: 38px; border-radius: 19px; font-size: 14px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px; background: {{ m.bg }}; color: {{ m.fg }}; transition: background 0.25s, color 0.25s"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ m.icon }}"></path></svg>{{ m.name }}</button>
+</sc-for>
+</div>
+<div style="margin-top: 26px; font-size: 13px; font-weight: 600; color: var(--mut); letter-spacing: 0.6px">PLAYBACK</div>
+<div style="margin-top: 4px; border-top: 1px solid var(--ln)">
+<sc-for list="{{ settings }}" as="t" hint-placeholder-count="2">
+<button type="button" onClick="{{ t.tap }}" style="display: flex; width: 100%; align-items: center; justify-content: space-between; padding: 14px 0; border-bottom: 1px solid var(--ln); gap: 12px"><span><span style="display: block; font-size: 16px; font-weight: 600">{{ t.name }}</span><span style="display: block; font-size: 13px; color: var(--mut); margin-top: 1px">{{ t.sub }}</span></span><span style="position: relative; flex: none; width: 46px; height: 28px; border-radius: 14px; background: {{ t.track }}; transition: background 0.25s"><span style="position: absolute; top: 3px; left: {{ t.knob }}; width: 22px; height: 22px; border-radius: 11px; background: #FFFFFF; box-shadow: 0 1px 3px rgba(0,0,0,0.25); transition: left 0.25s cubic-bezier(0.32,0.72,0,1)"></span></span></button>
+</sc-for>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isPlayer }}" hint-placeholder-val="{{ false }}">
+<div class="zoom" style="position: absolute; inset: 0; background: var(--bg); z-index: 6; display: flex; flex-direction: column">
+<div style="position: relative; height: 304px; flex: none; background: #000000; overflow: hidden; transition: height 0.4s cubic-bezier(0.32,0.72,0,1)">
+<img src="{{ p.art }}" alt="" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; opacity: {{ p.artO }}; transition: opacity 0.3s">
+<div style="position: absolute; left: 0; right: 0; top: 0; height: 100px; background: linear-gradient(180deg, rgba(0,0,0,0.7), rgba(0,0,0,0))"></div>
+<div style="position: absolute; left: 0; right: 0; bottom: 0; height: 90px; background: linear-gradient(0deg, rgba(0,0,0,0.7), rgba(0,0,0,0))"></div>
+<div style="position: absolute; left: 12px; right: 12px; top: 50px; display: flex; align-items: center; justify-content: space-between; color: #FFFFFF">
+<button type="button" onClick="{{ backBtn }}" class="press" aria-label="Back" style="width: 40px; height: 40px; display: flex; align-items: center; justify-content: center"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 5l-7 7 7 7"></path></svg></button>
+<span style="display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; background: #E5322D; font-size: 12px; font-weight: 700; letter-spacing: 0.6px"><span style="width: 6px; height: 6px; border-radius: 3px; background: #FFFFFF"></span>LIVE</span>
+<button type="button" class="press" aria-label="Cast" style="width: 40px; height: 40px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V6a2 2 0 012-2h14a2 2 0 012 2v12a2 2 0 01-2 2h-6M3 12a8 8 0 018 8M3 16a4 4 0 014 4M3 20h.01"></path></svg></button>
+</div>
+<sc-if value="{{ p.down }}" hint-placeholder-val="{{ false }}"><div class="fade" style="position: absolute; left: 0; right: 0; top: calc(50% - 44px); display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; color: #FFFFFF"><div style="font-size: 17px; font-weight: 600">{{ p.downText }}</div><button type="button" onClick="{{ p.goAuto }}" class="press" style="height: 38px; padding: 0 18px; border-radius: 19px; background: #E5322D; font-size: 14px; font-weight: 700">Switch to Auto</button></div></sc-if>
+<sc-if value="{{ p.ok }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ toggle }}" class="press" aria-label="{{ playLabel }}" style="position: absolute; left: 50%; top: 50%; margin: -32px 0 0 -32px; width: 64px; height: 64px; display: flex; align-items: center; justify-content: center; opacity: {{ ctlO }}; transition: opacity 0.2s"><svg width="46" height="46" viewBox="0 0 24 24" fill="#FFFFFF" aria-hidden="true"><path d="{{ playIcon }}"></path></svg></button></sc-if>
+<div style="position: absolute; left: 16px; right: 12px; bottom: 6px; display: flex; align-items: center; justify-content: space-between; color: #FFFFFF; transition: bottom 0.3s">
+<span style="font-size: 14px; font-weight: 600">{{ p.name }}</span>
+<button type="button" onClick="{{ toggleFull }}" class="press" aria-label="{{ p.fullLabel }}" style="width: 40px; height: 40px; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ p.fullIcon }}"></path></svg></button>
+</div>
+</div>
+<div class="noscroll" style="flex: 1; overflow-y: auto; padding: 18px 20px 60px">
+<div style="display: flex; align-items: center; gap: 14px">
+<img src="{{ p.logo }}" alt="" style="width: 54px; height: 54px; border-radius: 27px; flex: none; box-shadow: 0 0 0 1px var(--ring)">
+<div style="flex: 1; min-width: 0"><div style="font-size: 24px; font-weight: 700; letter-spacing: -0.6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ p.name }}</div><div style="font-size: 14px; color: var(--mut); margin-top: 1px">{{ p.meta }}</div></div>
+<button type="button" onClick="{{ toggleFav }}" class="press" aria-label="Favorite" style="width: 46px; height: 46px; border-radius: 23px; background: var(--sf); display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="{{ p.starFill }}" stroke="{{ p.starStroke }}" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8l2.8 6 6.5.8-4.8 4.5 1.3 6.5L12 17.4l-5.8 3.2 1.3-6.5L2.7 9.6l6.5-.8z"></path></svg></button>
+</div>
+<sc-if value="{{ p.multi }}" hint-placeholder-val="{{ true }}">
+<div class="fade" style="margin-top: 16px">
+<div style="display: flex; gap: 4px; padding: 4px; border-radius: 22px; background: var(--sf); width: fit-content">
+<sc-for list="{{ p.streams }}" as="s" hint-placeholder-count="3">
+<button type="button" onClick="{{ s.pick }}" class="press" style="height: 34px; padding: 0 13px; border-radius: 17px; font-size: 14px; font-weight: 600; white-space: nowrap; display: flex; align-items: center; gap: 6px; background: {{ s.bg }}; color: {{ s.fg }}; transition: background 0.25s, color 0.25s">{{ s.name }}<sc-if value="{{ s.warn }}" hint-placeholder-val="{{ false }}"><span style="width: 6px; height: 6px; border-radius: 3px; background: #E5322D"></span></sc-if></button>
+</sc-for>
+</div>
+<div style="margin-top: 8px; font-size: 13px; color: var(--mut)">{{ p.status }}</div>
+</div>
+</sc-if>
+<div style="margin-top: 26px; display: flex; align-items: baseline; justify-content: space-between"><div style="font-size: 20px; font-weight: 700; letter-spacing: -0.3px">Other channels</div><span style="font-size: 13px; color: var(--mut)">{{ p.cat }}</span></div>
+<div class="noscroll" style="display: flex; gap: 14px; overflow-x: auto; margin: 14px -20px 0; padding: 0 20px">
+<sc-for list="{{ others }}" as="o" hint-placeholder-count="6">
+<button type="button" onClick="{{ o.open }}" class="press" style="flex: none; width: 68px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center"><img src="{{ o.logo }}" alt="" style="width: 64px; height: 64px; border-radius: 32px; box-shadow: 0 0 0 1px var(--ring)"><span style="display: block; width: 68px; font-size: 11px; color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ o.name }}</span></button>
+</sc-for>
+</div>
+<div style="margin-top: 26px; font-size: 20px; font-weight: 700; letter-spacing: -0.3px">All channels</div>
+<div class="grid" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px 10px; margin-top: 14px">
+<sc-for list="{{ more }}" as="m" hint-placeholder-count="8">
+<button type="button" onClick="{{ m.open }}" class="press" style="display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center"><img src="{{ m.logo }}" alt="" style="width: 68px; height: 68px; border-radius: 34px; box-shadow: 0 0 0 1px var(--ring)"><span style="display: block; width: 78px; font-size: 11px; color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ m.name }}</span></button>
+</sc-for>
+</div>
+</div>
+<sc-if value="{{ full }}" hint-placeholder-val="{{ false }}">
+<div class="fade" style="position: absolute; left: -227px; top: 227px; width: 844px; height: 390px; transform: rotate(90deg); background: #000000; z-index: 30; overflow: hidden; color: #FFFFFF">
+<img src="{{ p.art }}" alt="" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; opacity: {{ p.artO }}">
+<div style="position: absolute; left: 0; right: 0; top: 0; height: 120px; background: linear-gradient(180deg, rgba(0,0,0,0.7), rgba(0,0,0,0))"></div>
+<div style="position: absolute; left: 0; right: 0; bottom: 0; height: 120px; background: linear-gradient(0deg, rgba(0,0,0,0.7), rgba(0,0,0,0))"></div>
+<div style="position: absolute; left: 24px; right: 24px; top: 20px; display: flex; align-items: center; justify-content: space-between">
+<button type="button" onClick="{{ toggleFull }}" class="press" aria-label="Exit full screen" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 5l-7 7 7 7"></path></svg></button>
+<span style="display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 700"><span style="display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; background: #E5322D; font-size: 12px; font-weight: 700; letter-spacing: 0.6px"><span style="width: 6px; height: 6px; border-radius: 3px; background: #FFFFFF"></span>LIVE</span>{{ p.name }}</span>
+<button type="button" class="press" aria-label="Cast" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V6a2 2 0 012-2h14a2 2 0 012 2v12a2 2 0 01-2 2h-6M3 12a8 8 0 018 8M3 16a4 4 0 014 4M3 20h.01"></path></svg></button>
+</div>
+<sc-if value="{{ p.down }}" hint-placeholder-val="{{ false }}"><div class="fade" style="position: absolute; left: 0; right: 0; top: 118px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center"><div style="font-size: 18px; font-weight: 600">{{ p.downText }}</div><button type="button" onClick="{{ p.goAuto }}" class="press" style="height: 40px; padding: 0 20px; border-radius: 20px; background: #E5322D; font-size: 15px; font-weight: 700">Switch to Auto</button></div></sc-if>
+<sc-if value="{{ p.ok }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ toggle }}" class="press" aria-label="{{ playLabel }}" style="position: absolute; left: 50%; top: 50%; margin: -36px 0 0 -36px; width: 72px; height: 72px; display: flex; align-items: center; justify-content: center"><svg width="54" height="54" viewBox="0 0 24 24" fill="#FFFFFF" aria-hidden="true"><path d="{{ playIcon }}"></path></svg></button></sc-if>
+<div style="position: absolute; left: 24px; right: 24px; bottom: 20px; display: flex; align-items: center; justify-content: space-between">
+<sc-if value="{{ p.multi }}" hint-placeholder-val="{{ true }}"><div style="display: flex; gap: 6px">
+<sc-for list="{{ p.streams }}" as="s" hint-placeholder-count="3">
+<button type="button" onClick="{{ s.pick }}" class="press" style="height: 34px; padding: 0 14px; border-radius: 17px; font-size: 14px; font-weight: 600; white-space: nowrap; background: {{ s.fbg }}; color: {{ s.ffg }}; transition: background 0.25s, color 0.25s">{{ s.name }}</button>
+</sc-for></div></sc-if>
+<span style="flex: 1"></span>
+<button type="button" onClick="{{ toggleFull }}" class="press" aria-label="Exit full screen" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"></path></svg></button>
+</div>
+</div>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ filterOpen }}" hint-placeholder-val="{{ false }}">
+<div class="fade" onClick="{{ closeFilter }}" style="position: absolute; inset: 0; background: rgba(0,0,0,0.5); z-index: 9"></div>
+<div class="sheet" style="position: absolute; left: 0; right: 0; bottom: 0; z-index: 10; max-height: 760px; display: flex; flex-direction: column; box-sizing: border-box; padding: 12px 20px 30px; border-radius: 26px 26px 0 0; background: var(--sh); box-shadow: 0 -10px 30px rgba(0,0,0,0.35)">
+<button type="button" onClick="{{ closeFilter }}" aria-label="Close filters" style="display: block; width: 100%; height: 22px; flex: none"><span style="display: block; margin: 5px auto 0; width: 44px; height: 5px; border-radius: 3px; background: var(--hd)"></span></button>
+<div style="display: flex; align-items: baseline; justify-content: space-between; padding-top: 6px; flex: none"><div style="font-size: 26px; font-weight: 700; letter-spacing: -0.5px">Filters</div><button type="button" onClick="{{ resetFilter }}" style="font-size: 15px; font-weight: 600; color: #E5322D">Reset</button></div>
+<div class="noscroll" style="flex: 1; overflow-y: auto; margin-top: 8px; border-top: 1px solid var(--ln)">
+<sc-for list="{{ fdds }}" as="dd" hint-placeholder-count="3">
+<div style="border-bottom: 1px solid var(--ln)">
+<button type="button" onClick="{{ dd.toggle }}" style="display: flex; width: 100%; align-items: center; justify-content: space-between; padding: 15px 0; gap: 12px"><span style="font-size: 16px; font-weight: 600">{{ dd.name }}</span><span style="display: flex; align-items: center; gap: 8px; min-width: 0"><span style="font-size: 14px; color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 160px">{{ dd.value }}</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--mut)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; transform: rotate({{ dd.rot }}deg); transition: transform 0.3s cubic-bezier(0.32,0.72,0,1)"><path d="M6 9l6 6 6-6"></path></svg></span></button>
+<sc-if value="{{ dd.open }}" hint-placeholder-val="{{ false }}"><div class="fade" style="padding: 0 0 10px; max-height: 260px; overflow-y: auto">
+<sc-for list="{{ dd.options }}" as="o" hint-placeholder-count="5">
+<button type="button" onClick="{{ o.pick }}" style="display: flex; width: 100%; align-items: center; gap: 12px; padding: 10px 2px"><span style="flex: none; width: 22px; height: 22px; border-radius: {{ o.rad }}; border: 2px solid {{ o.bd }}; background: {{ o.bg }}; display: flex; align-items: center; justify-content: center; transition: background 0.2s, border-color 0.2s"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="opacity: {{ o.tick }}"><path d="M5 12.5l4.5 4.5L19 7"></path></svg></span><span style="flex: 1; font-size: 15px; color: {{ o.fg }}">{{ o.name }}</span><span style="font-size: 13px; color: var(--mut)">{{ o.count }}</span></button>
+</sc-for></div></sc-if>
+</div>
+</sc-for>
+<sc-for list="{{ toggles }}" as="t" hint-placeholder-count="2">
+<button type="button" onClick="{{ t.tap }}" style="display: flex; width: 100%; align-items: center; justify-content: space-between; padding: 14px 0; border-bottom: 1px solid var(--ln); gap: 12px"><span><span style="display: block; font-size: 16px; font-weight: 600">{{ t.name }}</span><span style="display: block; font-size: 13px; color: var(--mut); margin-top: 1px">{{ t.sub }}</span></span><span style="position: relative; flex: none; width: 46px; height: 28px; border-radius: 14px; background: {{ t.track }}; transition: background 0.25s"><span style="position: absolute; top: 3px; left: {{ t.knob }}; width: 22px; height: 22px; border-radius: 11px; background: #FFFFFF; box-shadow: 0 1px 3px rgba(0,0,0,0.25); transition: left 0.25s cubic-bezier(0.32,0.72,0,1)"></span></span></button>
+</sc-for>
+</div>
+<button type="button" onClick="{{ closeFilter }}" class="press" style="margin-top: 16px; flex: none; width: 100%; height: 52px; border-radius: 26px; background: #E5322D; color: #FFFFFF; font-size: 17px; font-weight: 700; text-align: center">{{ showText }}</button>
+</div>
+</sc-if>
+
+<sc-if value="{{ showNav }}" hint-placeholder-val="{{ true }}">
+<sc-if value="{{ navOpen }}" hint-placeholder-val="{{ true }}">
+<nav class="rise" style="position: absolute; left: 16px; right: 16px; bottom: 20px; height: 66px; box-sizing: border-box; display: flex; padding: 4px; border-radius: 33px; background: var(--sh); border: 1px solid var(--ln); box-shadow: 0 6px 20px rgba(0,0,0,0.18); z-index: 3">
+<span aria-hidden="true" style="position: absolute; top: 4px; left: {{ pillLeft }}; width: calc((100% - 8px) / 3); height: 56px; border-radius: 28px; background: var(--sf); transition: left 0.42s cubic-bezier(0.32,1.25,0.5,1)"></span>
+<sc-for list="{{ tabs }}" as="n" hint-placeholder-count="3">
+<button type="button" onClick="{{ n.go }}" class="press" style="position: relative; flex: 1; height: 56px; border-radius: 28px; transition: color 0.25s; color: {{ n.color }}; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px">
+<svg width="25" height="25" viewBox="0 0 24 24" fill="{{ n.fill }}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ n.icon }}"></path></svg>
+<span style="font-size: 11px; font-weight: 600">{{ n.name }}</span>
+</button>
+</sc-for>
+</nav>
+</sc-if>
+<sc-if value="{{ navFolded }}" hint-placeholder-val="{{ false }}">
+<button type="button" onClick="{{ unfold }}" class="popb press" aria-label="Show tab bar" style="position: absolute; left: 16px; bottom: 20px; width: 60px; height: 60px; border-radius: 30px; background: var(--sh); border: 1px solid var(--ln); box-shadow: 0 6px 20px rgba(0,0,0,0.18); color: #E5322D; display: flex; align-items: center; justify-content: center; z-index: 3">
+<svg width="26" height="26" viewBox="0 0 24 24" fill="{{ curFill }}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ curIcon }}"></path></svg>
+</button>
+<button type="button" onClick="{{ goSearch }}" class="popb press" aria-label="Search" style="position: absolute; right: 16px; bottom: 20px; width: 60px; height: 60px; border-radius: 30px; background: var(--sh); border: 1px solid var(--ln); box-shadow: 0 6px 20px rgba(0,0,0,0.18); display: flex; align-items: center; justify-content: center; z-index: 3">
+<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="M20 20l-4.8-4.8"></path></svg>
+</button>
+</sc-if>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"start":{"editor":"enum","options":["grid","search","play","play-multi","play-down","fullscreen","filters","filters-open","favorites","settings","light","light-player","folded"],"default":"grid"},"$preview":{"width":390,"height":844}}'>
+/* original fictional channels: name, category, language, country, logo bg, logo fg, glyph, streams (quality each) */
+const CH = [
+  ['Nodi TV', 'News', 'Bangla', 'Bangladesh', '#1F3A5F', '#FFFFFF', 'N', ['HD']],
+  ['Khobor 71', 'News', 'Bangla', 'Bangladesh', '#E5322D', '#FFFFFF', '71', ['HD', 'SD']],
+  ['Bhor News', 'News', 'Bangla', 'Bangladesh', '#F2F2F2', '#161616', 'B', ['SD']],
+  ['Globe Now', 'News', 'English', 'United Kingdom', '#2E2E2E', '#FFFFFF', 'GN', ['HD']],
+  ['Sky Cricket', 'Sports', 'English', 'United Kingdom', '#2F4B3A', '#FFFFFF', 'SC', ['HD', 'HD', 'SD']],
+  ['Deshi Sports', 'Sports', 'Bangla', 'Bangladesh', '#3E6B7A', '#FFFFFF', 'DS', ['HD']],
+  ['Football Live', 'Sports', 'English', 'United States', '#161616', '#FFFFFF', 'FL', ['HD', 'SD']],
+  ['Mojar Movies', 'Movies', 'Bangla', 'Bangladesh', '#E8B4A0', '#161616', 'MM', ['HD']],
+  ['Film Ghor', 'Movies', 'Bangla', 'India', '#12233F', '#FFFFFF', 'FG', ['SD']],
+  ['Cine Hindi', 'Movies', 'Hindi', 'India', '#7A2E2E', '#FFFFFF', 'CH', ['HD', 'SD']],
+  ['Music Box', 'Music', 'English', 'United States', '#CFE0E8', '#161616', 'MB', ['HD']],
+  ['Gaan Bangla', 'Music', 'Bangla', 'India', '#F2B84B', '#161616', 'GB', ['SD']],
+  ['Retro Gold', 'Music', 'Hindi', 'India', '#8A6D2B', '#FFFFFF', 'RG', ['HD']],
+  ['Kids Land', 'Kids', 'Bangla', 'Bangladesh', '#F2B84B', '#161616', 'KL', ['HD']],
+  ['Toon Time', 'Kids', 'English', 'United States', '#4E7C93', '#FFFFFF', 'TT', ['SD']],
+  ['Hasi TV', 'Comedy', 'Bangla', 'Bangladesh', '#B8321E', '#FFFFFF', 'H', ['HD', 'SD']],
+  ['Drama Zone', 'Drama', 'Hindi', 'India', '#3A2F5B', '#FFFFFF', 'DZ', ['SD']],
+  ['Natok Ghor', 'Drama', 'Bangla', 'Bangladesh', '#5A5A5A', '#FFFFFF', 'NG', ['HD']],
+  ['Daily Docs', 'Docs', 'English', 'United Kingdom', '#2F4B3A', '#FFFFFF', 'DD', ['HD']],
+  ['Nature Eye', 'Docs', 'English', 'United States', '#3E6B7A', '#FFFFFF', 'NE', ['HD', 'SD']],
+  ['Travel Bangla', 'Travel', 'Bangla', 'Bangladesh', '#E5322D', '#FFFFFF', 'TB', ['SD']],
+  ['Rannaghor', 'Cooking', 'Bangla', 'Bangladesh', '#F2B84B', '#161616', 'R', ['HD']],
+  ['Biz Today', 'Business', 'English', 'United States', '#161616', '#F2B84B', 'BT', ['SD']],
+  ['Alo Talk', 'Lifestyle', 'Bangla', 'Bangladesh', '#CFE0E8', '#161616', 'AT', ['HD']],
+  ['Karachi One', 'News', 'Urdu', 'Pakistan', '#2F4B3A', '#FFFFFF', 'K1', ['HD']],
+  ['Majlis TV', 'Drama', 'Arabic', 'UAE', '#8A6D2B', '#FFFFFF', 'MT', ['HD', 'SD']],
+  ['Madurai Music', 'Music', 'Tamil', 'India', '#B8321E', '#FFFFFF', 'MM', ['SD']],
+  ['Himal TV', 'News', 'Nepali', 'Nepal', '#1F3A5F', '#FFFFFF', 'HT', ['HD']],
+  ['La Plaza', 'Movies', 'Spanish', 'Spain', '#E8B4A0', '#161616', 'LP', ['HD']],
+  ['Canal Lune', 'Drama', 'French', 'France', '#12233F', '#FFFFFF', 'CL', ['SD']],
+  ['Bosphorus Net', 'Drama', 'Turkish', 'Turkey', '#7A2E2E', '#FFFFFF', 'BN', ['HD', 'SD']],
+  ['Deen Light', 'Religion', 'Bangla', 'Bangladesh', '#2F4B3A', '#FFFFFF', 'DL', ['HD']],
+  ['Iqra Voice', 'Religion', 'Arabic', 'UAE', '#161616', '#F2F2F2', 'IV', ['HD', 'SD']],
+  ['Money Desk', 'Business', 'English', 'United Kingdom', '#3E6B7A', '#FFFFFF', 'MD', ['HD']],
+  ['Study Hall', 'Education', 'Bangla', 'Bangladesh', '#4E7C93', '#FFFFFF', 'SH', ['SD']],
+  ['Learn Lab', 'Education', 'English', 'United States', '#F2F2F2', '#161616', 'LL', ['HD']],
+  ['Chef Table', 'Cooking', 'English', 'United Kingdom', '#B8321E', '#FFFFFF', 'CT', ['HD', 'SD']],
+  ['Glow', 'Lifestyle', 'English', 'United States', '#E8B4A0', '#161616', 'G', ['HD']],
+  ['Tech Byte', 'Tech', 'English', 'United States', '#161616', '#FFFFFF', 'TB', ['HD']],
+  ['Gadget Ghor', 'Tech', 'Bangla', 'Bangladesh', '#2E2E2E', '#F2B84B', 'GG', ['SD']],
+  ['Wanderlust', 'Travel', 'English', 'France', '#CFE0E8', '#161616', 'W', ['HD']],
+  ['Sylhet Local', 'Regional', 'Bangla', 'Bangladesh', '#2F4B3A', '#FFFFFF', 'SL', ['SD']],
+  ['Rajshahi Round', 'Regional', 'Bangla', 'Bangladesh', '#8A6D2B', '#FFFFFF', 'RR', ['SD']],
+  ['Laugh Track', 'Comedy', 'English', 'United States', '#F2B84B', '#161616', 'LT', ['HD']]
+].map((a, i) => ({ id: i, name: a[0], cat: a[1], lang: a[2], country: a[3], bg: a[4], fg: a[5], g: a[6], streams: a[7].map((q, k) => ({ name: 'Stream ' + (k + 1), q })), flaky: i === 1 || i === 15, live: i % 3 === 0 }));
+const CATS = ['All', 'News', 'Sports', 'Movies', 'Music', 'Kids', 'Drama', 'Comedy', 'Docs', 'Cooking', 'Religion', 'Business', 'Education', 'Lifestyle', 'Travel', 'Tech', 'Regional'];
+const LANGS = ['Bangla', 'English', 'Hindi', 'Urdu', 'Arabic', 'Tamil', 'Nepali', 'Spanish', 'French', 'Turkish'];
+const COUNTRIES = ['Bangladesh', 'India', 'Pakistan', 'United Kingdom', 'United States', 'UAE', 'Nepal', 'Spain', 'France', 'Turkey'];
+const SORTS = ['Default', 'A to Z', 'Z to A'];
+const DARK = { bg: '#121212', sf: '#242424', ln: '#2A2A2A', sh: '#1C1C1C', tx: '#FFFFFF', tx2: '#CFCFCF', mut: '#9A9A9A', hd: '#4A4A4A', off: '#3A3A3A', ring: '#2E2E2E', nav: 'rgba(24,24,24,0.82)', navb: 'rgba(255,255,255,0.14)' };
+const LIGHT = { bg: '#FFFFFF', sf: '#F2F2F4', ln: '#E8E8EA', sh: '#FFFFFF', tx: '#161616', tx2: '#3A3A3A', mut: '#6B6B70', hd: '#D0D0D4', off: '#D4D4D8', ring: '#E0E0E3', nav: 'rgba(255,255,255,0.86)', navb: 'rgba(0,0,0,0.12)' };
+
+function logo(c) {
+  const f = c.g.length > 1 ? 26 : 34;
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="' + c.bg + '"/><circle cx="50" cy="50" r="40" fill="none" stroke="' + c.fg + '" stroke-width="2" opacity=".25"/><text x="50" y="' + (50 + f * 0.36) + '" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="700" font-size="' + f + '" fill="' + c.fg + '">' + c.g + '</text></svg>';
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+}
+function art(c) {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 304" preserveAspectRatio="xMidYMid slice"><rect width="390" height="304" fill="' + c.bg + '"/><g opacity=".12" fill="' + c.fg + '">' + [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map((k) => '<rect x="0" y="' + (k * 36 - 20) + '" width="390" height="10"/>').join('') + '</g><circle cx="195" cy="152" r="74" fill="none" stroke="' + c.fg + '" stroke-width="3" opacity=".18"/><text x="195" y="' + (152 + 26) + '" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="700" font-size="' + (c.g.length > 1 ? 70 : 90) + '" fill="' + c.fg + '" opacity=".16">' + c.g + '</text></svg>';
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+}
+const LOGO = CH.map(logo), ART = CH.map(art);
+const ICON = { live: 'M3 7h18v12H3zM8 3l4 4 4-4', fav: 'M12 2.8l2.8 6 6.5.8-4.8 4.5 1.3 6.5L12 17.4l-5.8 3.2 1.3-6.5L2.7 9.6l6.5-.8z', set: 'M4 7h9M17 7h3M4 17h3M11 17h9' };
+const TICON = { Light: 'M12 8a4 4 0 100 8 4 4 0 000-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4', Dark: 'M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z', System: 'M4 5h16v11H4zM9 20h6M12 16v4' };
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.lastY = 0;
+    this.scroller = (el) => { this.el = el; };
+    const s = props.start || 'grid';
+    const sysLight = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+    this.state = { view: s === 'favorites' ? 'fav' : s === 'settings' ? 'set' : 'live', cat: 0, q: s === 'search' ? 'ne' : '', langs: {}, country: 'All', sort: 0, favOnly: false, hdOnly: false, multiOnly: false,
+      filterOpen: s === 'filters' || s === 'filters-open', dd: s === 'filters-open' ? 'country' : s === 'settings' ? 'applang' : null, sdd: s === 'settings' ? 'applang' : null,
+      ch: s === 'play' || s === 'fullscreen' || s === 'light-player' ? 0 : s === 'play-multi' ? 4 : s === 'play-down' ? 1 : -1, src: s === 'play-down' ? 1 : 0, full: s === 'fullscreen', playing: true,
+      favs: { 0: true, 4: true, 7: true, 11: true }, theme: s === 'light' || s === 'light-player' ? 'Light' : 'Dark', applang: 'English', region: 'Bangladesh', prefs: { auto: true, hd: true, data: false, adult: false }, sysLight, folded: s === 'folded' };
+    if (s === 'filters-open') this.state.country = 'Bangladesh';
+  }
+  play(id) { this.setState({ ch: id, src: 0, playing: true, full: false }); }
+  renderVals() {
+    const st = this.state, q = st.q.trim().toLowerCase();
+    const light = st.theme === 'Light' || (st.theme === 'System' && st.sysLight);
+    const th = light ? LIGHT : DARK;
+    const langSel = LANGS.filter((l) => st.langs[l]);
+    let filt = CH.filter((c) => (st.cat === 0 || c.cat === CATS[st.cat]) && (!langSel.length || langSel.indexOf(c.lang) >= 0) && (st.country === 'All' || c.country === st.country) && (!st.hdOnly || c.streams.some((s) => s.q === 'HD')) && (!st.multiOnly || c.streams.length > 1) && (!st.favOnly || st.favs[c.id]) && (!q || (c.name + ' ' + c.cat + ' ' + c.lang + ' ' + c.country).toLowerCase().includes(q)));
+    if (st.sort === 1) filt = filt.slice().sort((a, b) => a.name.localeCompare(b.name));
+    if (st.sort === 2) filt = filt.slice().sort((a, b) => b.name.localeCompare(a.name));
+    const baseOk = (c) => (!langSel.length || langSel.indexOf(c.lang) >= 0) && (st.country === 'All' || c.country === st.country) && (!st.hdOnly || c.streams.some((s) => s.q === 'HD')) && (!st.multiOnly || c.streams.length > 1) && (!st.favOnly || st.favs[c.id]) && (!q || (c.name + ' ' + c.cat + ' ' + c.lang + ' ' + c.country).toLowerCase().includes(q));
+    const catCount = (i) => CH.filter((c) => baseOk(c) && (i === 0 || c.cat === CATS[i])).length;
+    const nFilters = (langSel.length ? 1 : 0) + (st.country !== 'All' ? 1 : 0) + (st.sort ? 1 : 0) + (st.favOnly ? 1 : 0) + (st.hdOnly ? 1 : 0) + (st.multiOnly ? 1 : 0);
+    const inPlayer = st.ch >= 0;
+    const cur = inPlayer ? CH[st.ch] : CH[0];
+    const multi = cur.streams.length > 1;
+    const down = (k) => cur.flaky && k === 0;
+    let active, auto = false;
+    if (!multi) active = 0;
+    else if (st.src === 0) { auto = true; active = cur.streams.findIndex((s, k) => !down(k)); if (active < 0) active = 0; }
+    else active = st.src - 1;
+    const isDown = multi && !auto && down(active);
+    const fav = !!st.favs[cur.id];
+    const cardOf = (c) => ({ logo: LOGO[c.id], name: c.name, open: () => this.play(c.id) });
+    const as = cur.streams[active];
+    let status = '';
+    if (multi) {
+      if (auto) status = down(0) ? 'Auto · Stream 1 is down, playing Stream 2 (' + as.q + ')' : 'Auto · playing Stream ' + (active + 1) + ' (' + as.q + '). Switches by itself if it stops.';
+      else status = isDown ? 'Stream ' + (active + 1) + ' is not responding' : 'Manual · Stream ' + (active + 1) + ' (' + as.q + ')';
+    }
+    const favIds = Object.keys(st.favs).filter((k) => st.favs[k]).map(Number);
+    const mkToggle = (name, sub, on, fn) => ({ name, sub, track: on ? '#E5322D' : th.off, knob: on ? '21px' : '3px', tap: fn });
+    const setPref = (k) => { const p = Object.assign({}, this.state.prefs); p[k] = !p[k]; this.setState({ prefs: p }); };
+    const countOf = (key, val) => CH.filter((c) => c[key] === val).length;
+    /* dropdown builder: single / multi select */
+    const dd = (key, name, value, options, open, toggle) => ({ name, value, open, rot: open ? 180 : 0, toggle, options });
+    const opt = (name, count, on, multiSel, pick) => ({ name, count, rad: multiSel ? '6px' : '11px', bd: on ? '#E5322D' : th.hd, bg: on ? '#E5322D' : 'transparent', tick: on ? 1 : 0, fg: th.tx, pick });
+    const toggleDD = (k) => this.setState({ dd: this.state.dd === k ? null : k });
+    const toggleSDD = (k) => this.setState({ sdd: this.state.sdd === k ? null : k });
+    const langValue = langSel.length ? langSel.join(', ') : 'All';
+    const full = st.full;
+    return {
+      th, full, isLive: st.view === 'live' && !inPlayer, isFav: st.view === 'fav' && !inPlayer, isSet: st.view === 'set' && !inPlayer, isPlayer: inPlayer, showNav: !inPlayer,
+      countText: filt.length + (filt.length === 1 ? ' channel' : ' channels'),
+      q: st.q, hasQ: !!st.q, setQ: (e) => this.setState({ q: e.target.value }), clearQ: () => this.setState({ q: '' }),
+      cats: CATS.map((name, i) => ({ name: name + ' ' + catCount(i), bg: st.cat === i ? th.tx : th.sf, fg: st.cat === i ? th.bg : th.tx, pick: () => this.setState({ cat: i }) })),
+      filterDot: nFilters ? 1 : 0, filterCount: nFilters,
+      channels: filt.map((c) => ({ logo: LOGO[c.id], name: c.name, hd: c.streams.some((s) => s.q === 'HD'), on: c.live, open: () => this.play(c.id) })),
+      empty: filt.length === 0,
+      openFilter: () => this.setState({ filterOpen: true }), closeFilter: () => this.setState({ filterOpen: false }), filterOpen: st.filterOpen,
+      resetFilter: () => this.setState({ langs: {}, country: 'All', sort: 0, favOnly: false, hdOnly: false, multiOnly: false }),
+      fdds: [
+        dd('country', 'Country', st.country, ['All'].concat(COUNTRIES).map((c) => opt(c, c === 'All' ? CH.length : countOf('country', c), st.country === c, false, () => this.setState({ country: c }))), st.dd === 'country', () => toggleDD('country')),
+        dd('sort', 'Sort by', SORTS[st.sort], SORTS.map((s, i) => opt(s, '', st.sort === i, false, () => this.setState({ sort: i }))), st.dd === 'sort', () => toggleDD('sort'))
+      ],
+      toggles: [mkToggle('Favorites only', 'Only channels you starred', st.favOnly, () => this.setState({ favOnly: !this.state.favOnly })), mkToggle('HD only', 'Hide channels with only SD', st.hdOnly, () => this.setState({ hdOnly: !this.state.hdOnly })), mkToggle('Backup links only', 'Channels with 2 or 3 streams', st.multiOnly, () => this.setState({ multiOnly: !this.state.multiOnly }))],
+      showText: 'Show ' + filt.length + ' channels',
+      navOpen: !st.folded, navFolded: st.folded, curIcon: ICON[st.view], curFill: st.view === 'fav' ? 'currentColor' : 'none',
+      pillLeft: 'calc(4px + ' + ['live', 'fav', 'set'].indexOf(st.view) + ' * (100% - 8px) / 3)',
+      scroller: this.scroller,
+      onScroll: (e) => { const y = e.target.scrollTop, d = y - this.lastY; if (Math.abs(d) < 8) return; this.lastY = y; const want = d > 0 && y > 40; if (want !== this.state.folded) this.setState({ folded: want }); },
+      unfold: () => this.setState({ folded: false }),
+      goSearch: () => { this.lastY = 0; this.setState({ view: 'live', folded: false }); if (this.el) this.el.scrollTop = 0; },
+      tabs: [['live', 'Live'], ['fav', 'Favorites'], ['set', 'Settings']].map(([id, name]) => ({ name, icon: ICON[id], fill: id === 'fav' && st.view === 'fav' ? 'currentColor' : 'none', color: id === st.view ? '#E5322D' : th.tx, go: () => { this.lastY = 0; this.setState({ view: id, folded: false }); } })),
+      favEmpty: favIds.length === 0,
+      favs: favIds.map((i) => ({ logo: LOGO[i], name: CH[i].name, meta: CH[i].cat + ' · ' + CH[i].lang + ' · ' + CH[i].country, open: () => this.play(i) })),
+      themes: ['Light', 'Dark', 'System'].map((name) => ({ name, icon: TICON[name], bg: st.theme === name ? th.tx : 'transparent', fg: st.theme === name ? th.bg : th.tx, pick: () => this.setState({ theme: name }) })),
+      settings: [mkToggle('Auto-switch streams', 'Move to the next link when one stops', st.prefs.auto, () => setPref('auto'))],
+      p: { art: ART[cur.id], artO: isDown ? 0.25 : st.playing ? 1 : 0.6, logo: LOGO[cur.id], name: cur.name, meta: cur.cat + ' · ' + cur.lang + ' · ' + (multi ? cur.streams.length + ' streams' : cur.streams[0].q),
+        cat: cur.cat, multi, down: isDown, ok: !isDown, downText: 'Stream ' + (active + 1) + ' is not working', goAuto: () => this.setState({ src: 0 }), status,
+        starFill: fav ? '#E5322D' : 'none', starStroke: fav ? '#E5322D' : th.tx,
+        streams: [{ name: 'Auto', k: 0 }].concat(cur.streams.map((s, k) => ({ name: 'Stream ' + (k + 1), k: k + 1, warn: down(k) }))).map((s) => ({ name: s.name, warn: !!s.warn, bg: st.src === s.k ? th.tx : 'transparent', fg: st.src === s.k ? th.bg : th.tx, fbg: st.src === s.k ? '#FFFFFF' : 'rgba(255,255,255,0.22)', ffg: st.src === s.k ? '#000000' : '#FFFFFF', pick: () => this.setState({ src: s.k }) })),
+        vh: full ? 844 : 304, bbot: full ? 40 : 6, fullLabel: full ? 'Exit full screen' : 'Full screen', homeBar: full ? '#FFFFFF' : th.tx,
+        fullIcon: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5' },
+      toggleFav: () => { const f = Object.assign({}, this.state.favs); f[cur.id] = !f[cur.id]; this.setState({ favs: f }); },
+      others: CH.filter((c) => c.cat === cur.cat && c.id !== cur.id).map(cardOf), more: CH.filter((c) => c.cat !== cur.cat).map(cardOf),
+      backBtn: () => { if (this.state.full) this.setState({ full: false }); else this.setState({ ch: -1 }); },
+      toggleFull: () => this.setState({ full: !this.state.full }),
+      toggle: () => this.setState({ playing: !this.state.playing }), playLabel: st.playing ? 'Pause' : 'Play', playIcon: st.playing ? 'M6 5h4.2v14H6zM13.8 5H18v14h-4.2z' : 'M7 4.5v15l13-7.5z', ctlO: st.playing ? 0.9 : 1
+    };
+  }
+}
+</script>
+</body>
+</html>

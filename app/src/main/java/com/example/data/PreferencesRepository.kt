@@ -5,13 +5,16 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 
 private val Context.streambertDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "streambert_prefs"
@@ -28,40 +31,73 @@ class PreferencesRepository(private val context: Context) {
         val KEY_AUTOPLAY_NEXT = booleanPreferencesKey("autoplay_next")
         val KEY_PROFILE_INDEX = intPreferencesKey("profile_index")
         val KEY_DARK_MODE = booleanPreferencesKey("dark_mode")
+        val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        val KEY_TV_FAVORITES = stringPreferencesKey("tv_favorites_json")
+        val KEY_TV_AUTO_SWITCH = booleanPreferencesKey("tv_auto_switch")
+        val KEY_PREFERRED_AUDIO_LANG = stringPreferencesKey("preferred_audio_lang")
+        val KEY_PREFERRED_SUBTITLE_LANG = stringPreferencesKey("preferred_subtitle_lang")
         const val MAX_HISTORY = 15
         const val MAX_SEARCHES = 8
     }
 
-    val watchlist: Flow<List<MediaItem>> = context.streambertDataStore.data.map { prefs ->
+    private val safeData: Flow<Preferences> = context.streambertDataStore.data.catch { e ->
+        if (e is IOException) emit(emptyPreferences()) else throw e
+    }
+
+    val watchlist: Flow<List<MediaItem>> = safeData.map { prefs ->
         decodeMediaList(prefs[KEY_WATCHLIST])
     }
 
-    val watchHistory: Flow<List<WatchHistoryEntry>> = context.streambertDataStore.data.map { prefs ->
+    val watchHistory: Flow<List<WatchHistoryEntry>> = safeData.map { prefs ->
         decodeHistoryList(prefs[KEY_HISTORY])
     }
 
-    val preferredSourceId: Flow<String> = context.streambertDataStore.data.map { prefs ->
+    val preferredSourceId: Flow<String> = safeData.map { prefs ->
         prefs[KEY_LAST_SOURCE] ?: "auto"
     }
 
-    val recentSearches: Flow<List<String>> = context.streambertDataStore.data.map { prefs ->
+    val recentSearches: Flow<List<String>> = safeData.map { prefs ->
         decodeStringList(prefs[KEY_RECENT_SEARCHES])
     }
 
-    val customTmdbToken: Flow<String> = context.streambertDataStore.data.map { prefs ->
+    val customTmdbToken: Flow<String> = safeData.map { prefs ->
         prefs[KEY_TMDB_TOKEN].orEmpty()
     }
 
-    val autoplayNext: Flow<Boolean> = context.streambertDataStore.data.map { prefs ->
+    val autoplayNext: Flow<Boolean> = safeData.map { prefs ->
         prefs[KEY_AUTOPLAY_NEXT] ?: true
     }
 
-    val profileIndex: Flow<Int> = context.streambertDataStore.data.map { prefs ->
+    val profileIndex: Flow<Int> = safeData.map { prefs ->
         prefs[KEY_PROFILE_INDEX] ?: 0
     }
 
-    val darkMode: Flow<Boolean> = context.streambertDataStore.data.map { prefs ->
+    val darkMode: Flow<Boolean> = safeData.map { prefs ->
         prefs[KEY_DARK_MODE] ?: true
+    }
+
+    val themeMode: Flow<String> = safeData.map { prefs ->
+        prefs[KEY_THEME_MODE] ?: when (prefs[KEY_DARK_MODE]) {
+            false -> "light"
+            true -> "dark"
+            null -> "system"
+        }
+    }
+
+    val tvFavorites: Flow<Set<String>> = safeData.map { prefs ->
+        decodeStringList(prefs[KEY_TV_FAVORITES]).toSet()
+    }
+
+    val tvAutoSwitch: Flow<Boolean> = safeData.map { prefs ->
+        prefs[KEY_TV_AUTO_SWITCH] ?: true
+    }
+
+    val preferredAudioLang: Flow<String> = safeData.map { prefs ->
+        prefs[KEY_PREFERRED_AUDIO_LANG] ?: "original"
+    }
+
+    val preferredSubtitleLang: Flow<String> = safeData.map { prefs ->
+        prefs[KEY_PREFERRED_SUBTITLE_LANG] ?: "off"
     }
 
     suspend fun setAutoplayNext(enabled: Boolean) {
@@ -79,6 +115,50 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setDarkMode(enabled: Boolean) {
         context.streambertDataStore.edit { prefs ->
             prefs[KEY_DARK_MODE] = enabled
+            prefs[KEY_THEME_MODE] = if (enabled) "dark" else "light"
+        }
+    }
+
+    suspend fun setThemeMode(mode: String) {
+        val safe = when (mode.lowercase()) {
+            "light" -> "light"
+            "dark" -> "dark"
+            else -> "system"
+        }
+        context.streambertDataStore.edit { prefs ->
+            prefs[KEY_THEME_MODE] = safe
+            if (safe == "dark") prefs[KEY_DARK_MODE] = true
+            if (safe == "light") prefs[KEY_DARK_MODE] = false
+        }
+    }
+
+    suspend fun toggleTvFavorite(channelId: String) {
+        context.streambertDataStore.edit { prefs ->
+            val current = decodeStringList(prefs[KEY_TV_FAVORITES]).toMutableList()
+            if (current.contains(channelId)) {
+                current.removeAll { it == channelId }
+            } else {
+                current.add(0, channelId)
+            }
+            prefs[KEY_TV_FAVORITES] = JSONArray(current).toString()
+        }
+    }
+
+    suspend fun setTvAutoSwitch(enabled: Boolean) {
+        context.streambertDataStore.edit { prefs ->
+            prefs[KEY_TV_AUTO_SWITCH] = enabled
+        }
+    }
+
+    suspend fun setPreferredAudioLang(lang: String) {
+        context.streambertDataStore.edit { prefs ->
+            prefs[KEY_PREFERRED_AUDIO_LANG] = lang.ifBlank { "original" }
+        }
+    }
+
+    suspend fun setPreferredSubtitleLang(lang: String) {
+        context.streambertDataStore.edit { prefs ->
+            prefs[KEY_PREFERRED_SUBTITLE_LANG] = lang.ifBlank { "off" }
         }
     }
 
@@ -245,7 +325,7 @@ class PreferencesRepository(private val context: Context) {
                             item = item,
                             season = obj.optInt("season", 1),
                             episode = obj.optInt("episode", 1),
-                            sourceId = obj.optString("sourceId", "vidrift"),
+                            sourceId = obj.optString("sourceId", "auto"),
                             updatedAt = obj.optLong("updatedAt", 0L),
                         )
                     )

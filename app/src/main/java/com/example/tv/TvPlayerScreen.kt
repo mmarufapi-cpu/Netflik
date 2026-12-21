@@ -1,0 +1,774 @@
+package com.example.tv
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoMode
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.TvOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import coil.ImageLoader
+import com.example.R
+import kotlinx.coroutines.delay
+
+@OptIn(UnstableApi::class)
+@Composable
+fun TvPlayerScreen(
+    channel: TvChannel,
+    allChannels: List<TvChannel>,
+    isFavorite: Boolean,
+    autoSwitchEnabled: Boolean,
+    imageLoader: ImageLoader,
+    onBack: () -> Unit,
+    onToggleFavorite: (String) -> Unit,
+    onSelectChannel: (TvChannel) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+
+    var isFullscreen by remember { mutableStateOf(false) }
+    var controlsVisible by remember { mutableStateOf(true) }
+    var isBuffering by remember { mutableStateOf(true) }
+    var isPlaying by remember { mutableStateOf(false) }
+    var streamError by remember { mutableStateOf<String?>(null) }
+
+    // -1 means Auto mode; >= 0 means a specific manual stream index
+    var selectedStreamMode by remember(channel.id) { mutableIntStateOf(-1) }
+    var activeStreamIndex by remember(channel.id) { mutableIntStateOf(0) }
+    var failedIndices by remember(channel.id) { mutableStateOf(setOf<Int>()) }
+    var reloadNonce by remember(channel.id) { mutableIntStateOf(0) }
+
+    val safeStreamIndex = activeStreamIndex.coerceIn(0, (channel.streams.size - 1).coerceAtLeast(0))
+    val currentStream = channel.streams.getOrNull(safeStreamIndex)
+
+    val latestAutoSwitch by rememberUpdatedState(autoSwitchEnabled)
+    val latestMode by rememberUpdatedState(selectedStreamMode)
+    val latestChannel by rememberUpdatedState(channel)
+    val latestFailed by rememberUpdatedState(failedIndices)
+    val latestActiveIdx by rememberUpdatedState(safeStreamIndex)
+
+    val exoPlayer = remember(context) {
+        ExoPlayer.Builder(context).build().apply {
+            playWhenReady = true
+        }
+    }
+
+    // Handle fullscreen orientation + system bars cleanly
+    DisposableEffect(isFullscreen, activity) {
+        val window = activity?.window
+        val insetsController = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        if (isFullscreen) {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            insetsController?.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insetsController?.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            insetsController?.show(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            activity?.window?.let { win ->
+                WindowCompat.getInsetsController(win, win.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+            exoPlayer.release()
+        }
+    }
+
+    // Auto-hide player controls after a short idle period when playing
+    LaunchedEffect(controlsVisible, isPlaying, streamError, isBuffering) {
+        if (controlsVisible && isPlaying && streamError == null && !isBuffering) {
+            delay(3800)
+            controlsVisible = false
+        }
+    }
+
+    // Playback state + automatic failover listener
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_READY) {
+                    streamError = null
+                } else if (playbackState == Player.STATE_ENDED && latestChannel.streams.size > 1) {
+                    val shouldAuto = latestMode == -1 || latestAutoSwitch
+                    if (shouldAuto) {
+                        val updatedFailed = latestFailed + latestActiveIdx
+                        failedIndices = updatedFailed
+                        val nextIdx = latestChannel.streams.indices.firstOrNull { it !in updatedFailed }
+                        if (nextIdx != null) {
+                            activeStreamIndex = nextIdx
+                        }
+                    }
+                }
+            }
+
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                isBuffering = false
+                val ch = latestChannel
+                val updatedFailed = latestFailed + latestActiveIdx
+                failedIndices = updatedFailed
+                val canAutoSwitch = (latestMode == -1 || latestAutoSwitch) && ch.streams.size > 1
+                if (canAutoSwitch) {
+                    val nextIdx = ch.streams.indices.firstOrNull { it !in updatedFailed }
+                    if (nextIdx != null) {
+                        activeStreamIndex = nextIdx
+                        streamError = null
+                        return
+                    }
+                }
+                streamError = error.localizedMessage ?: "Stream failed to load"
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose { exoPlayer.removeListener(listener) }
+    }
+
+    // Load active stream with custom Referer/User-Agent headers
+    LaunchedEffect(channel.id, safeStreamIndex, reloadNonce) {
+        val stream = currentStream ?: run {
+            isBuffering = false
+            streamError = "No playable stream link available."
+            return@LaunchedEffect
+        }
+        streamError = null
+        isBuffering = true
+
+        val headers = buildMap {
+            stream.referrer?.takeIf { it.isNotBlank() }?.let { put("Referer", it) }
+        }
+        val dataSourceFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(12_000)
+            .setReadTimeoutMs(15_000)
+            .setUserAgent(stream.userAgent?.takeIf { it.isNotBlank() } ?: "NetflikTV/1.0 (Android)")
+            .apply {
+                if (headers.isNotEmpty()) setDefaultRequestProperties(headers)
+            }
+
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        val itemBuilder = MediaItem.Builder().setUri(stream.url)
+        val lower = stream.url.lowercase()
+        when {
+            lower.contains(".m3u8") -> itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            lower.contains(".mpd") -> itemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
+            lower.startsWith("rtsp://") -> itemBuilder.setMimeType(MimeTypes.APPLICATION_RTSP)
+        }
+        try {
+            val source = mediaSourceFactory.createMediaSource(itemBuilder.build())
+            exoPlayer.setMediaSource(source)
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
+        } catch (e: Exception) {
+            isBuffering = false
+            streamError = e.localizedMessage ?: "Unable to start stream"
+        }
+    }
+
+    BackHandler {
+        if (isFullscreen) {
+            isFullscreen = false
+        } else {
+            onBack()
+        }
+    }
+
+    val otherChannels = remember(channel.id, channel.category, allChannels) {
+        val sameCategory = allChannels.filter { it.id != channel.id && it.category.equals(channel.category, true) }
+        val pool = if (sameCategory.size >= 8) sameCategory else allChannels.filter { it.id != channel.id }
+        pool.take(18)
+    }
+    val allGridChannels = remember(channel.id, allChannels) {
+        allChannels.filter { it.id != channel.id }.take(40)
+    }
+
+    val videoSurface: @Composable (Modifier) -> Unit = { boxMod ->
+        Box(
+            modifier = boxMod
+                .background(Color.Black)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { controlsVisible = !controlsVisible },
+                ),
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        keepScreenOn = true
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                    }
+                },
+                update = { view ->
+                    if (view.player !== exoPlayer) {
+                        view.player = exoPlayer
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            // Buffering indicator
+            if (isBuffering && streamError == null) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .align(Alignment.Center),
+                )
+            }
+
+            // Stream down overlay
+            if (streamError != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.84f))
+                        .padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.TvOff,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.82f),
+                            modifier = Modifier.size(36.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.tv_stream_unavailable),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = {
+                                    selectedStreamMode = -1
+                                    failedIndices = emptySet()
+                                    activeStreamIndex = 0
+                                    reloadNonce++
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier.testTag("tv_switch_to_auto_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoMode,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.tv_switch_to_auto))
+                            }
+                            Surface(
+                                onClick = {
+                                    failedIndices = emptySet()
+                                    reloadNonce++
+                                },
+                                shape = RoundedCornerShape(24.dp),
+                                color = Color.White.copy(alpha = 0.16f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text("Retry", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Custom overlay controls
+            AnimatedVisibility(
+                visible = controlsVisible || streamError != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Top scrim + Back + LIVE badge + Favorite
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
+                                )
+                            )
+                            .then(if (isFullscreen) Modifier.statusBarsPadding() else Modifier)
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    if (isFullscreen) isFullscreen = false else onBack()
+                                },
+                                modifier = Modifier.testTag("tv_player_back_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = Color.White,
+                                )
+                            }
+                            if (isFullscreen) {
+                                Text(
+                                    text = channel.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LivePillBadge()
+                            IconButton(
+                                onClick = { onToggleFavorite(channel.id) },
+                                modifier = Modifier.testTag("tv_player_favorite_button"),
+                            ) {
+                                Icon(
+                                    imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                    contentDescription = if (isFavorite) "Remove favorite" else "Add favorite",
+                                    tint = if (isFavorite) Color(0xFFFFC107) else Color.White,
+                                )
+                            }
+                        }
+                    }
+
+                    // Center Play/Pause button
+                    if (streamError == null && !isBuffering) {
+                        Surface(
+                            onClick = {
+                                if (exoPlayer.isPlaying) {
+                                    exoPlayer.pause()
+                                } else {
+                                    exoPlayer.play()
+                                }
+                            },
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.56f),
+                            modifier = Modifier
+                                .size(58.dp)
+                                .align(Alignment.Center)
+                                .testTag("tv_player_play_pause"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isPlaying) "Pause" else "Play",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(32.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    // Bottom scrim + stream info + fullscreen button
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.BottomCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                                )
+                            )
+                            .then(if (isFullscreen) Modifier.navigationBarsPadding() else Modifier)
+                            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        val streamStatus = buildString {
+                            if (selectedStreamMode == -1) append("Auto · ")
+                            append("Stream ${safeStreamIndex + 1}/${channel.streams.size.coerceAtLeast(1)}")
+                            currentStream?.quality?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
+                        }
+                        Text(
+                            text = streamStatus,
+                            color = Color.White.copy(alpha = 0.9f),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = { isFullscreen = !isFullscreen },
+                            modifier = Modifier.testTag("tv_player_fullscreen_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                contentDescription = if (isFullscreen) "Exit fullscreen" else "Fullscreen",
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (isFullscreen) {
+        videoSurface(modifier.fillMaxSize())
+        return
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding(),
+    ) {
+        videoSurface(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+        )
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentPadding = PaddingValues(bottom = 40.dp),
+        ) {
+            item(key = "channel_info") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        TvChannelLogoCircle(
+                            logoUrl = channel.logoUrl,
+                            channelName = channel.name,
+                            imageLoader = imageLoader,
+                            sizeDp = 54,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = channel.name,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (channel.metaLine.isNotBlank()) {
+                                Text(
+                                    text = channel.metaLine,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    // Stream selector pills: Auto + Stream 1, Stream 2...
+                    if (channel.streams.isNotEmpty()) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            item(key = "stream_auto") {
+                                val selected = selectedStreamMode == -1
+                                StreamSelectorChip(
+                                    label = "Auto",
+                                    selected = selected,
+                                    leadingIcon = Icons.Rounded.AutoMode,
+                                    onClick = {
+                                        selectedStreamMode = -1
+                                        failedIndices = emptySet()
+                                        activeStreamIndex = 0
+                                        reloadNonce++
+                                    },
+                                    testTag = "tv_stream_auto_chip",
+                                )
+                            }
+                            items(channel.streams.indices.toList(), key = { "stream_$it" }) { idx ->
+                                val link = channel.streams[idx]
+                                val selected = selectedStreamMode == idx ||
+                                    (selectedStreamMode == -1 && safeStreamIndex == idx)
+                                val label = buildString {
+                                    append("Stream ${idx + 1}")
+                                    if (link.isHd) append(" · ${link.quality}")
+                                }
+                                StreamSelectorChip(
+                                    label = label,
+                                    selected = selected,
+                                    onClick = {
+                                        selectedStreamMode = idx
+                                        failedIndices = emptySet()
+                                        activeStreamIndex = idx
+                                        reloadNonce++
+                                    },
+                                    testTag = "tv_stream_${idx}_chip",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (otherChannels.isNotEmpty()) {
+                item(key = "other_channels_header") {
+                    Text(
+                        text = stringResource(R.string.tv_other_channels),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                    )
+                }
+                item(key = "other_channels_row") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(otherChannels, key = { "other_${it.id}" }) { other ->
+                            TvChannelGridCell(
+                                channel = other,
+                                imageLoader = imageLoader,
+                                onClick = { onSelectChannel(other) },
+                                modifier = Modifier.width(78.dp),
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                }
+            }
+
+            if (allGridChannels.isNotEmpty()) {
+                item(key = "all_channels_header") {
+                    Text(
+                        text = stringResource(R.string.tv_all_channels),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                    )
+                }
+                val rows = allGridChannels.chunked(4)
+                items(rows, key = { row -> "grid_${row.first().id}" }) { rowItems ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        rowItems.forEach { ch ->
+                            TvChannelGridCell(
+                                channel = ch,
+                                imageLoader = imageLoader,
+                                onClick = { onSelectChannel(ch) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(4 - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LivePillBadge() {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = Color(0xFFE50914),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(Color.White),
+            )
+            Text(
+                text = stringResource(R.string.tv_live_badge),
+                color = Color.White,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.8.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StreamSelectorChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+) {
+    val bg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer
+    val fg = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+    val border = if (selected) Color.Transparent else MaterialTheme.colorScheme.outlineVariant
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+        Text(
+            text = label,
+            color = fg,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

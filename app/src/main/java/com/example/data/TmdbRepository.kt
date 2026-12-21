@@ -1,6 +1,7 @@
 package com.example.data
 
 import com.example.player.StreamSources
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -11,7 +12,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 
 class TmdbRepository(
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -71,6 +74,8 @@ class TmdbRepository(
                     else -> ApiResult.Error("TMDB returned HTTP ${response.code}. Please try again.")
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: IOException) {
             ApiResult.Error("Network error. Check your connection and try again.")
         } catch (e: Exception) {
@@ -109,6 +114,8 @@ class TmdbRepository(
                 }
                 ApiResult.Success(JSONObject(bodyString))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: IOException) {
             ApiResult.Error("Network error. Check your connection and try again.")
         } catch (e: Exception) {
@@ -116,12 +123,23 @@ class TmdbRepository(
         }
     }
 
+    private val keywordIdCache = ConcurrentHashMap<String, List<Int>>()
+
+    private fun <T> rotateWithSeed(list: List<T>, seed: Int, takeTopPool: Int = list.size): List<T> {
+        if (list.size <= 1 || seed == 0) return list
+        val rng = Random(seed)
+        val headCount = minOf(takeTopPool, list.size)
+        val head = list.take(headCount).shuffled(rng)
+        return if (headCount < list.size) head + list.drop(headCount) else head
+    }
+
     /**
      * Step 2: Top Rated Movies and TV (merged and interleaved, 8 each).
      */
-    suspend fun getTopRatedMerged(): ApiResult<List<MediaItem>> = coroutineScope {
-        val moviesDeferred = async { tmdbFetch("/movie/top_rated?page=1") }
-        val tvDeferred = async { tmdbFetch("/tv/top_rated?page=1") }
+    suspend fun getTopRatedMerged(page: Int = 1): ApiResult<List<MediaItem>> = coroutineScope {
+        val safePage = page.coerceIn(1, 3)
+        val moviesDeferred = async { tmdbFetch("/movie/top_rated?page=$safePage") }
+        val tvDeferred = async { tmdbFetch("/tv/top_rated?page=$safePage") }
 
         val moviesResult = moviesDeferred.await()
         val tvResult = tvDeferred.await()
@@ -136,13 +154,13 @@ class TmdbRepository(
         val movies = (moviesResult as? ApiResult.Success)
             ?.data
             ?.optJSONArray("results")
-            ?.let { parseMediaList(it, forcedMediaType = "movie", limit = 8) }
+            ?.let { parseMediaList(it, forcedMediaType = "movie", limit = 12) }
             .orEmpty()
 
         val tv = (tvResult as? ApiResult.Success)
             ?.data
             ?.optJSONArray("results")
-            ?.let { parseMediaList(it, forcedMediaType = "tv", limit = 8) }
+            ?.let { parseMediaList(it, forcedMediaType = "tv", limit = 12) }
             .orEmpty()
 
         val merged = mutableListOf<MediaItem>()
@@ -154,8 +172,9 @@ class TmdbRepository(
         ApiResult.Success(merged)
     }
 
-    suspend fun getTrendingMovies(): ApiResult<List<MediaItem>> {
-        return when (val result = tmdbFetch("/trending/movie/week")) {
+    suspend fun getTrendingMovies(page: Int = 1): ApiResult<List<MediaItem>> {
+        val safePage = page.coerceIn(1, 3)
+        return when (val result = tmdbFetch("/trending/movie/week?page=$safePage")) {
             is ApiResult.Success -> ApiResult.Success(
                 result.data.optJSONArray("results")
                     ?.let { parseMediaList(it, forcedMediaType = "movie") }
@@ -166,8 +185,9 @@ class TmdbRepository(
         }
     }
 
-    suspend fun getTrendingTv(): ApiResult<List<MediaItem>> {
-        return when (val result = tmdbFetch("/trending/tv/week")) {
+    suspend fun getTrendingTv(page: Int = 1): ApiResult<List<MediaItem>> {
+        val safePage = page.coerceIn(1, 3)
+        return when (val result = tmdbFetch("/trending/tv/week?page=$safePage")) {
             is ApiResult.Success -> ApiResult.Success(
                 result.data.optJSONArray("results")
                     ?.let { parseMediaList(it, forcedMediaType = "tv") }
@@ -207,9 +227,36 @@ class TmdbRepository(
         }
     }
 
+    enum class SearchSourceMode {
+        MULTI_SEARCH,
+        DISCOVER_INTENT,
+        KEYWORD_DISCOVER,
+        TRENDING_SUGGESTIONS,
+    }
+
+    data class SearchPaginationContext(
+        val mode: SearchSourceMode,
+        val rawQuery: String,
+        val intent: SearchIntent? = null,
+        val keywordIds: List<Int> = emptyList(),
+        val totalPages: Int = 1,
+    )
+
     data class SearchResponse(
         val items: List<MediaItem>,
         val usedFuzzyFallback: Boolean = false,
+        val usedSmartDiscovery: Boolean = false,
+        val smartLabel: String? = null,
+        val isEmptyWithSuggestions: Boolean = false,
+        val currentPage: Int = 1,
+        val hasMorePages: Boolean = false,
+        val paginationContext: SearchPaginationContext? = null,
+    )
+
+    data class SearchPageResult(
+        val items: List<MediaItem>,
+        val page: Int,
+        val hasMorePages: Boolean,
     )
 
     @Volatile
@@ -253,14 +300,19 @@ class TmdbRepository(
         cachedCatalog
     }
 
-    private suspend fun searchMultiRaw(query: String, limit: Int = 12): ApiResult<List<MediaItem>> {
+    private suspend fun searchMultiPaged(
+        query: String,
+        page: Int = 1,
+        limit: Int = 20,
+    ): ApiResult<SearchPageResult> {
         val trimmed = query.trim()
-        if (trimmed.isEmpty()) return ApiResult.Success(emptyList())
+        if (trimmed.isEmpty()) return ApiResult.Success(SearchPageResult(emptyList(), page, false))
         val encoded = withContext(Dispatchers.IO) {
-            URLEncoder.encode(trimmed, "UTF-8")
+            URLEncoder.encode(trimmed, "UTF-8").replace("+", "%20")
         }
-        return when (val result = tmdbFetch("/search/multi?query=$encoded&page=1")) {
+        return when (val result = tmdbFetch("/search/multi?query=$encoded&page=$page")) {
             is ApiResult.Success -> {
+                val totalPages = result.data.optInt("total_pages", 1).coerceAtLeast(1)
                 val array = result.data.optJSONArray("results") ?: JSONArray()
                 val items = mutableListOf<MediaItem>()
                 for (i in 0 until array.length()) {
@@ -272,15 +324,182 @@ class TmdbRepository(
                     parseMediaObject(obj, forcedMediaType = mediaType)?.let { items.add(it) }
                     if (items.size >= limit) break
                 }
-                ApiResult.Success(items)
+                ApiResult.Success(
+                    SearchPageResult(
+                        items = items,
+                        page = page,
+                        hasMorePages = page < totalPages && items.isNotEmpty(),
+                    )
+                )
             }
             is ApiResult.MissingToken -> ApiResult.MissingToken
             is ApiResult.Error -> ApiResult.Error(result.message)
         }
     }
 
+    private suspend fun searchMultiRaw(query: String, limit: Int = 15): ApiResult<List<MediaItem>> {
+        return when (val res = searchMultiPaged(query, page = 1, limit = limit)) {
+            is ApiResult.Success -> ApiResult.Success(res.data.items)
+            is ApiResult.MissingToken -> ApiResult.MissingToken
+            is ApiResult.Error -> ApiResult.Error(res.message)
+        }
+    }
+
     /**
-     * Step 2: Global multi search (excluding person entries, max 12).
+     * Fetches matching TMDB keyword IDs (e.g., "zombie", "time travel", "ghost").
+     */
+    private suspend fun searchKeywordIds(query: String, limit: Int = 3): List<Int> {
+        val clean = query.trim()
+        if (clean.length < 3) return emptyList()
+        val encoded = withContext(Dispatchers.IO) {
+            URLEncoder.encode(clean, "UTF-8").replace("+", "%20")
+        }
+        val res = tmdbFetch("/search/keyword?query=$encoded&page=1") as? ApiResult.Success ?: return emptyList()
+        val arr = res.data.optJSONArray("results") ?: return emptyList()
+        return buildList {
+            for (i in 0 until minOf(arr.length(), limit)) {
+                val id = arr.optJSONObject(i)?.optInt("id", -1) ?: -1
+                if (id > 0) add(id)
+            }
+        }
+    }
+
+    /**
+     * Searches TMDB people (actors/directors) and returns their known_for movies & TV shows.
+     */
+    private suspend fun searchPersonKnownFor(query: String): List<MediaItem> {
+        val clean = query.trim()
+        if (clean.length < 3) return emptyList()
+        val encoded = withContext(Dispatchers.IO) {
+            URLEncoder.encode(clean, "UTF-8").replace("+", "%20")
+        }
+        val res = tmdbFetch("/search/person?query=$encoded&page=1") as? ApiResult.Success ?: return emptyList()
+        val arr = res.data.optJSONArray("results") ?: return emptyList()
+        val items = LinkedHashMap<String, MediaItem>()
+        for (i in 0 until minOf(arr.length(), 4)) {
+            val person = arr.optJSONObject(i) ?: continue
+            val knownFor = person.optJSONArray("known_for") ?: continue
+            for (j in 0 until knownFor.length()) {
+                val obj = knownFor.optJSONObject(j) ?: continue
+                val mediaType = obj.optString("media_type")
+                if (mediaType != "movie" && mediaType != "tv") continue
+                parseMediaObject(obj, forcedMediaType = mediaType)?.let { items.putIfAbsent(it.uniqueKey, it) }
+            }
+        }
+        return items.values.toList()
+    }
+
+    /**
+     * Discovers popular movies & TV shows using parsed intent (genre, language, year) and/or TMDB keyword IDs.
+     */
+    private suspend fun discoverByIntent(
+        intent: SearchIntent?,
+        keywordIds: List<Int> = emptyList(),
+        page: Int = 1,
+    ): ApiResult<SearchPageResult> = coroutineScope {
+        if (!hasValidToken()) return@coroutineScope ApiResult.MissingToken
+
+        val includeMovies = intent?.mediaTypeFilter != "tv"
+        val includeTv = intent?.mediaTypeFilter != "movie"
+        val keywordParam = keywordIds.take(3).joinToString("|").takeIf { it.isNotBlank() }
+
+        fun buildDiscoverPath(isMovie: Boolean): String {
+            val params = mutableListOf("sort_by=popularity.desc", "page=$page")
+            val genres = if (isMovie) intent?.movieGenreIds.orEmpty() else intent?.tvGenreIds.orEmpty()
+            if (genres.isNotEmpty()) {
+                // Use OR '|' when multiple genres matched so results stay generous
+                params.add("with_genres=${genres.joinToString("|")}")
+            }
+            if (!keywordParam.isNullOrBlank()) {
+                params.add("with_keywords=$keywordParam")
+            }
+            intent?.languageCode?.let { lang ->
+                params.add("with_original_language=$lang")
+            }
+            intent?.year?.let { yr ->
+                if (isMovie) params.add("primary_release_year=$yr")
+                else params.add("first_air_date_year=$yr")
+            }
+            val endpoint = if (isMovie) "/discover/movie" else "/discover/tv"
+            return "$endpoint?${params.joinToString("&")}"
+        }
+
+        val moviesDeferred = if (includeMovies) async { tmdbFetch(buildDiscoverPath(true)) } else null
+        val tvDeferred = if (includeTv) async { tmdbFetch(buildDiscoverPath(false)) } else null
+
+        val moviesRes = moviesDeferred?.await()
+        val tvRes = tvDeferred?.await()
+
+        if (moviesRes is ApiResult.MissingToken || tvRes is ApiResult.MissingToken) {
+            return@coroutineScope ApiResult.MissingToken
+        }
+
+        val moviePages = (moviesRes as? ApiResult.Success)?.data?.optInt("total_pages", 1) ?: 0
+        val tvPages = (tvRes as? ApiResult.Success)?.data?.optInt("total_pages", 1) ?: 0
+        val maxPages = maxOf(moviePages, tvPages, 1)
+
+        val movies = (moviesRes as? ApiResult.Success)
+            ?.data?.optJSONArray("results")
+            ?.let { parseMediaList(it, forcedMediaType = "movie", limit = 15) }
+            .orEmpty()
+        val tv = (tvRes as? ApiResult.Success)
+            ?.data?.optJSONArray("results")
+            ?.let { parseMediaList(it, forcedMediaType = "tv", limit = 15) }
+            .orEmpty()
+
+        if (movies.isEmpty() && tv.isEmpty() &&
+            (moviesRes is ApiResult.Error || moviesRes == null) &&
+            (tvRes is ApiResult.Error || tvRes == null)
+        ) {
+            val msg = (moviesRes as? ApiResult.Error)?.message
+                ?: (tvRes as? ApiResult.Error)?.message
+                ?: "Unable to load search results."
+            return@coroutineScope ApiResult.Error(msg)
+        }
+
+        val merged = mutableListOf<MediaItem>()
+        val maxLen = maxOf(movies.size, tv.size)
+        for (i in 0 until maxLen) {
+            if (i < movies.size) merged.add(movies[i])
+            if (i < tv.size) merged.add(tv[i])
+        }
+        ApiResult.Success(
+            SearchPageResult(
+                items = merged.distinctBy { it.uniqueKey },
+                page = page,
+                hasMorePages = page < maxPages && merged.isNotEmpty(),
+            )
+        )
+    }
+
+    suspend fun getTrendingAllPage(page: Int = 1): ApiResult<SearchPageResult> {
+        return when (val res = tmdbFetch("/trending/all/week?page=$page")) {
+            is ApiResult.MissingToken -> ApiResult.MissingToken
+            is ApiResult.Error -> ApiResult.Error(res.message)
+            is ApiResult.Success -> {
+                val totalPages = res.data.optInt("total_pages", 1).coerceAtLeast(1)
+                val arr = res.data.optJSONArray("results") ?: JSONArray()
+                val items = buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val type = obj.optString("media_type")
+                        if (type != "movie" && type != "tv") continue
+                        parseMediaObject(obj, forcedMediaType = type)?.let(::add)
+                    }
+                }
+                ApiResult.Success(
+                    SearchPageResult(
+                        items = items,
+                        page = page,
+                        hasMorePages = page < totalPages && items.isNotEmpty(),
+                    )
+                )
+            }
+        }
+    }
+
+    /**
+     * Global multi search (excluding person entries, max 15).
      */
     suspend fun searchMulti(query: String): ApiResult<List<MediaItem>> {
         return when (val smart = searchMultiSmart(query)) {
@@ -291,93 +510,273 @@ class TmdbRepository(
     }
 
     /**
-     * Typo-tolerant multi search:
-     * 1) Runs direct /search/multi
-     * 2) If results are empty or sparse (< 3), tries normalized, split, phonetic, and prefix fallback queries
-     * 3) Scores & ranks all candidates via Levenshtein + skeleton similarity
-     * 4) Falls back to local fuzzy matching against popular/trending/top-rated titles if still empty
+     * Full multi-stage smart search engine (similar to major streaming apps):
+     * 1) Runs direct /search/multi for exact user query
+     * 2) Parses natural intent (genre, language, year, media type) and strips filler words
+     * 3) If pure discovery query (e.g. "horror movie") OR sparse results (< 5):
+     *    - Queries TMDB /discover with genre, language, year
+     *    - Queries TMDB /search/keyword -> /discover?with_keywords
+     *    - Queries TMDB /search/person for actor/director known_for metadata
+     *    - Runs typo-tolerant fuzzy title & catalog fallbacks
+     * 4) Ranks all candidates via multi-signal metadata + title + popularity scoring
+     * 5) If still empty, returns Trending/Popular suggestions so the page is never blank
+     * 6) Exposes SearchPaginationContext so scrolling down loads more pages automatically
      */
     suspend fun searchMultiSmart(query: String): ApiResult<SearchResponse> = coroutineScope {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@coroutineScope ApiResult.Success(SearchResponse(emptyList()))
 
-        val primaryResult = searchMultiRaw(trimmed, limit = 12)
+        val intent = SearchFuzzyMatcher.parseIntent(trimmed)
+        val primaryResult = searchMultiPaged(trimmed, page = 1, limit = 20)
         if (primaryResult is ApiResult.MissingToken) {
             return@coroutineScope ApiResult.MissingToken
         }
 
-        val primaryItems = (primaryResult as? ApiResult.Success)?.data.orEmpty()
-        if (primaryItems.size >= 3) {
+        val primaryPage = (primaryResult as? ApiResult.Success)?.data
+        val primaryItems = primaryPage?.items.orEmpty()
+
+        // High-confidence direct title search with plenty of results and not a pure genre/language query
+        if (!intent.isPureDiscoveryQuery && !intent.hasDiscoveryFilters && primaryItems.size >= 6) {
+            val rankedDirect = primaryItems.sortedByDescending {
+                SearchFuzzyMatcher.scoreMetadataMatch(intent, it)
+            }
             return@coroutineScope ApiResult.Success(
-                SearchResponse(items = primaryItems.take(12), usedFuzzyFallback = false)
+                SearchResponse(
+                    items = rankedDirect,
+                    usedFuzzyFallback = false,
+                    usedSmartDiscovery = false,
+                    currentPage = 1,
+                    hasMorePages = primaryPage?.hasMorePages == true,
+                    paginationContext = SearchPaginationContext(
+                        mode = SearchSourceMode.MULTI_SEARCH,
+                        rawQuery = trimmed,
+                        intent = intent,
+                    ),
+                )
             )
         }
 
         val collected = LinkedHashMap<String, MediaItem>()
-        primaryItems.forEach { collected[it.uniqueKey] = it }
+        val discoveryKeys = mutableSetOf<String>()
+        val personCreditKeys = mutableSetOf<String>()
+        primaryItems.forEach { collected.putIfAbsent(it.uniqueKey, it) }
 
-        val fallbacks = SearchFuzzyMatcher.buildFallbackQueries(trimmed)
-        if (fallbacks.isNotEmpty()) {
-            val deferredResults = fallbacks.map { candidate ->
-                async { searchMultiRaw(candidate, limit = 8) }
+        val cleanedTerm = intent.cleanedQuery.ifBlank { trimmed }
+
+        // Run discovery, keyword lookup, and person metadata search in parallel
+        val intentDiscoverDeferred = if (intent.hasDiscoveryFilters) {
+            async { discoverByIntent(intent, keywordIds = emptyList(), page = 1) }
+        } else null
+
+        val keywordIdsDeferred = if (cleanedTerm.length >= 3 && !intent.isPureDiscoveryQuery) {
+            async { searchKeywordIds(cleanedTerm, limit = 3) }
+        } else null
+
+        val personCreditsDeferred = if (cleanedTerm.length >= 3 && !intent.isPureDiscoveryQuery) {
+            async { searchPersonKnownFor(cleanedTerm) }
+        } else null
+
+        val intentDiscoverRes = intentDiscoverDeferred?.await()
+        if (intentDiscoverRes is ApiResult.MissingToken) {
+            return@coroutineScope ApiResult.MissingToken
+        }
+        val intentDiscoverPage = (intentDiscoverRes as? ApiResult.Success)?.data
+        intentDiscoverPage?.items.orEmpty().forEach {
+            collected.putIfAbsent(it.uniqueKey, it)
+            discoveryKeys.add(it.uniqueKey)
+        }
+
+        val matchedKeywordIds = keywordIdsDeferred?.await().orEmpty()
+        var keywordDiscoverPage: SearchPageResult? = null
+        if (matchedKeywordIds.isNotEmpty() && collected.size < 18) {
+            val kwRes = discoverByIntent(
+                intent = intent.takeIf { it.hasDiscoveryFilters || it.mediaTypeFilter != null },
+                keywordIds = matchedKeywordIds,
+                page = 1,
+            )
+            if (kwRes is ApiResult.MissingToken) return@coroutineScope ApiResult.MissingToken
+            keywordDiscoverPage = (kwRes as? ApiResult.Success)?.data
+            keywordDiscoverPage?.items.orEmpty().forEach {
+                collected.putIfAbsent(it.uniqueKey, it)
+                discoveryKeys.add(it.uniqueKey)
             }
-            for (deferred in deferredResults) {
-                when (val res = deferred.await()) {
-                    is ApiResult.MissingToken -> return@coroutineScope ApiResult.MissingToken
-                    is ApiResult.Success -> res.data.forEach { collected.putIfAbsent(it.uniqueKey, it) }
-                    is ApiResult.Error -> Unit
+        }
+
+        val personCredits = personCreditsDeferred?.await().orEmpty()
+        personCredits.forEach {
+            collected.putIfAbsent(it.uniqueKey, it)
+            personCreditKeys.add(it.uniqueKey)
+        }
+
+        // Typo-tolerant fallback queries when results are still sparse
+        if (collected.size < 6 && cleanedTerm.isNotBlank() && !intent.isPureDiscoveryQuery) {
+            val fallbacks = SearchFuzzyMatcher.buildFallbackQueries(cleanedTerm)
+            if (fallbacks.isNotEmpty()) {
+                val deferredResults = fallbacks.map { candidate ->
+                    async { searchMultiRaw(candidate, limit = 10) }
+                }
+                for (deferred in deferredResults) {
+                    when (val res = deferred.await()) {
+                        is ApiResult.MissingToken -> return@coroutineScope ApiResult.MissingToken
+                        is ApiResult.Success -> res.data.forEach { collected.putIfAbsent(it.uniqueKey, it) }
+                        is ApiResult.Error -> Unit
+                    }
                 }
             }
         }
 
-        // Rank collected candidates by fuzzy similarity to user's original query
-        var ranked = collected.values
-            .map { item -> item to SearchFuzzyMatcher.scoreMatch(trimmed, item.title) }
-            .filter { (item, score) -> score >= 0.34 || item.uniqueKey in primaryItems.map { it.uniqueKey } }
-            .sortedWith(
-                compareByDescending<Pair<MediaItem, Double>> { it.second }
-                    .thenByDescending { it.first.voteCount }
-                    .thenByDescending { it.first.voteAverage }
-            )
-            .map { it.first }
-            .take(12)
+        val primaryKeys = primaryItems.mapTo(mutableSetOf()) { it.uniqueKey }
+        val ranked = collected.values
+            .filter { item ->
+                // Filter out noise from unrelated fuzzy candidates while keeping direct/discovery/person matches
+                if (item.uniqueKey in primaryKeys || item.uniqueKey in discoveryKeys || item.uniqueKey in personCreditKeys) {
+                    true
+                } else {
+                    SearchFuzzyMatcher.scoreMatch(cleanedTerm, item.title) >= 0.34
+                }
+            }
+            .sortedByDescending { item ->
+                SearchFuzzyMatcher.scoreMetadataMatch(
+                    intent = intent,
+                    item = item,
+                    isFromPersonCredit = item.uniqueKey in personCreditKeys,
+                    isFromDiscovery = item.uniqueKey in discoveryKeys,
+                )
+            }
 
-        // Final fallback: local fuzzy match across cached popular/trending/top-rated catalog
-        if (ranked.isEmpty()) {
+        var finalItems = ranked
+        var usedFuzzyFallback = false
+        var usedSmartDiscovery = discoveryKeys.isNotEmpty() || personCreditKeys.isNotEmpty()
+        var smartLabel: String? = intent.summaryLabel
+        var isEmptyWithSuggestions = false
+        var paginationContext: SearchPaginationContext? = when {
+            intent.hasDiscoveryFilters && intentDiscoverPage != null -> SearchPaginationContext(
+                mode = SearchSourceMode.DISCOVER_INTENT,
+                rawQuery = trimmed,
+                intent = intent,
+            )
+            matchedKeywordIds.isNotEmpty() && keywordDiscoverPage != null -> SearchPaginationContext(
+                mode = SearchSourceMode.KEYWORD_DISCOVER,
+                rawQuery = trimmed,
+                intent = intent.takeIf { it.hasDiscoveryFilters || it.mediaTypeFilter != null },
+                keywordIds = matchedKeywordIds,
+            )
+            else -> SearchPaginationContext(
+                mode = SearchSourceMode.MULTI_SEARCH,
+                rawQuery = trimmed,
+                intent = intent,
+            )
+        }
+        var hasMore = when (paginationContext?.mode) {
+            SearchSourceMode.DISCOVER_INTENT -> intentDiscoverPage?.hasMorePages == true
+            SearchSourceMode.KEYWORD_DISCOVER -> keywordDiscoverPage?.hasMorePages == true
+            else -> primaryPage?.hasMorePages == true
+        }
+
+        // Local fuzzy catalog recovery if online stages found nothing
+        if (finalItems.isEmpty() && cleanedTerm.isNotBlank()) {
             val catalog = getFuzzyCatalog()
-            ranked = catalog
-                .map { item -> item to SearchFuzzyMatcher.scoreMatch(trimmed, item.title) }
+            val fuzzyMatches = catalog
+                .map { item -> item to SearchFuzzyMatcher.scoreMatch(cleanedTerm, item.title) }
                 .filter { (_, score) -> score >= 0.42 }
                 .sortedWith(
                     compareByDescending<Pair<MediaItem, Double>> { it.second }
+                        .thenByDescending { it.first.popularity }
                         .thenByDescending { it.first.voteCount }
                 )
                 .map { it.first }
-                .take(12)
+                .take(15)
+            if (fuzzyMatches.isNotEmpty()) {
+                finalItems = fuzzyMatches
+                usedFuzzyFallback = true
+                usedSmartDiscovery = false
+                hasMore = false
+            }
         }
 
-        if (ranked.isEmpty() && primaryResult is ApiResult.Error) {
-            return@coroutineScope ApiResult.Error(primaryResult.message)
+        // Guarantee NO blank empty page: show "No results found" + Popular/Trending suggestions!
+        if (finalItems.isEmpty()) {
+            if (primaryResult is ApiResult.Error && intentDiscoverRes is ApiResult.Error) {
+                return@coroutineScope ApiResult.Error(primaryResult.message)
+            }
+            val trendingRes = getTrendingAllPage(page = 1)
+            if (trendingRes is ApiResult.MissingToken) {
+                return@coroutineScope ApiResult.MissingToken
+            }
+            val trendingPage = (trendingRes as? ApiResult.Success)?.data
+            if (trendingPage != null && trendingPage.items.isNotEmpty()) {
+                finalItems = trendingPage.items
+                isEmptyWithSuggestions = true
+                usedSmartDiscovery = false
+                usedFuzzyFallback = false
+                smartLabel = null
+                hasMore = trendingPage.hasMorePages
+                paginationContext = SearchPaginationContext(
+                    mode = SearchSourceMode.TRENDING_SUGGESTIONS,
+                    rawQuery = trimmed,
+                )
+            } else if (primaryResult is ApiResult.Error) {
+                return@coroutineScope ApiResult.Error(primaryResult.message)
+            }
         }
 
-        val usedFallback = ranked.isNotEmpty() && primaryItems.isEmpty()
-        ApiResult.Success(SearchResponse(items = ranked, usedFuzzyFallback = usedFallback))
+        if (usedSmartDiscovery && smartLabel.isNullOrBlank()) {
+            smartLabel = if (personCreditKeys.isNotEmpty()) {
+                "“$cleanedTerm”"
+            } else {
+                "“$trimmed”"
+            }
+        }
+
+        ApiResult.Success(
+            SearchResponse(
+                items = finalItems,
+                usedFuzzyFallback = usedFuzzyFallback || (primaryItems.isEmpty() && !isEmptyWithSuggestions && !usedSmartDiscovery && finalItems.isNotEmpty()),
+                usedSmartDiscovery = usedSmartDiscovery,
+                smartLabel = smartLabel,
+                isEmptyWithSuggestions = isEmptyWithSuggestions,
+                currentPage = 1,
+                hasMorePages = hasMore,
+                paginationContext = paginationContext,
+            )
+        )
     }
 
-    suspend fun getKidsContent(): ApiResult<List<MediaItem>> = coroutineScope {
+    /**
+     * Fetches the next page for infinite scroll search pagination.
+     */
+    suspend fun loadMoreSearch(
+        context: SearchPaginationContext,
+        nextPage: Int,
+    ): ApiResult<SearchPageResult> {
+        return when (context.mode) {
+            SearchSourceMode.MULTI_SEARCH -> searchMultiPaged(context.rawQuery, page = nextPage, limit = 20)
+            SearchSourceMode.DISCOVER_INTENT -> discoverByIntent(context.intent, keywordIds = emptyList(), page = nextPage)
+            SearchSourceMode.KEYWORD_DISCOVER -> discoverByIntent(context.intent, keywordIds = context.keywordIds, page = nextPage)
+            SearchSourceMode.TRENDING_SUGGESTIONS -> getTrendingAllPage(page = nextPage)
+        }
+    }
+
+    suspend fun getKidsContent(page: Int = 1): ApiResult<List<MediaItem>> = coroutineScope {
+        val safePage = page.coerceIn(1, 3)
         val moviesDeferred = async {
-            tmdbFetch("/discover/movie?with_genres=16,10751&sort_by=popularity.desc&page=1")
+            tmdbFetch("/discover/movie?with_genres=16|10751&without_genres=27,53,80,10752&sort_by=popularity.desc&page=$safePage")
         }
         val tvDeferred = async {
-            tmdbFetch("/discover/tv?with_genres=16,10762&sort_by=popularity.desc&page=1")
+            tmdbFetch("/discover/tv?with_genres=10762&without_genres=80,9648,10768&sort_by=popularity.desc&page=$safePage")
         }
-        val movies = (moviesDeferred.await() as? ApiResult.Success)
+        val moviesRes = moviesDeferred.await()
+        val tvRes = tvDeferred.await()
+        if (moviesRes is ApiResult.MissingToken || tvRes is ApiResult.MissingToken) {
+            return@coroutineScope ApiResult.MissingToken
+        }
+        val movies = (moviesRes as? ApiResult.Success)
             ?.data?.optJSONArray("results")
-            ?.let { parseMediaList(it, forcedMediaType = "movie", limit = 8) }
+            ?.let { parseMediaList(it, forcedMediaType = "movie", limit = 12) }
             .orEmpty()
-        val tv = (tvDeferred.await() as? ApiResult.Success)
+        val tv = (tvRes as? ApiResult.Success)
             ?.data?.optJSONArray("results")
-            ?.let { parseMediaList(it, forcedMediaType = "tv", limit = 8) }
+            ?.let { parseMediaList(it, forcedMediaType = "tv", limit = 12) }
             .orEmpty()
         val merged = mutableListOf<MediaItem>()
         val max = maxOf(movies.size, tv.size)
@@ -386,6 +785,328 @@ class TmdbRepository(
             if (i < tv.size) merged.add(tv[i])
         }
         ApiResult.Success(merged)
+    }
+
+    private suspend fun getCachedKeywordIds(query: String): List<Int> {
+        val key = query.trim().lowercase()
+        keywordIdCache[key]?.let { return it }
+        val ids = searchKeywordIds(key, limit = 3)
+        if (ids.isNotEmpty()) keywordIdCache[key] = ids
+        return ids
+    }
+
+    private fun interleaveLists(first: List<MediaItem>, second: List<MediaItem>): List<MediaItem> {
+        val merged = mutableListOf<MediaItem>()
+        val max = maxOf(first.size, second.size)
+        for (i in 0 until max) {
+            first.getOrNull(i)?.let(merged::add)
+            second.getOrNull(i)?.let(merged::add)
+        }
+        return merged.distinctBy { it.uniqueKey }
+    }
+
+    private fun buildHeroPool(candidates: List<MediaItem>, seed: Int): List<MediaItem> {
+        val unique = candidates.distinctBy { it.uniqueKey }
+        val withBackdrops = unique.filter { !it.backdropPath.isNullOrBlank() }
+        val chosen = if (withBackdrops.size >= 3) withBackdrops else unique.filter { !it.posterPath.isNullOrBlank() }.ifEmpty { unique }
+        return rotateWithSeed(chosen, seed, takeTopPool = minOf(chosen.size, 12)).take(6)
+    }
+
+    suspend fun loadHomeTabFeed(
+        tab: HomeTab,
+        refreshSeed: Int = 0,
+        recentSeed: MediaItem? = null,
+    ): ApiResult<HomeTabFeedData> = coroutineScope {
+        if (!hasValidToken()) return@coroutineScope ApiResult.MissingToken
+
+        val rngSeed = refreshSeed + (tab.ordinal * 37)
+        val primaryPage = 1 + (kotlin.math.abs(refreshSeed + tab.ordinal) % 3)
+        val topPage = 1 + (kotlin.math.abs(refreshSeed + tab.ordinal + 1) % 2)
+
+        if (tab == HomeTab.MOVIE) {
+            val topDeferred = async { tmdbFetch("/movie/top_rated?page=$topPage") }
+            val trendDeferred = async { tmdbFetch("/trending/movie/week?page=$primaryPage") }
+            val popDeferred = async { tmdbFetch("/movie/popular?page=$primaryPage") }
+
+            val topRes = topDeferred.await()
+            val trendRes = trendDeferred.await()
+            val popRes = popDeferred.await()
+
+            if (topRes is ApiResult.MissingToken || trendRes is ApiResult.MissingToken || popRes is ApiResult.MissingToken) {
+                return@coroutineScope ApiResult.MissingToken
+            }
+
+            val topMovies = rotateWithSeed(
+                (topRes as? ApiResult.Success)?.data?.optJSONArray("results")
+                    ?.let { parseMediaList(it, forcedMediaType = "movie") }
+                    .orEmpty()
+                    .filter { it.isMovie },
+                rngSeed + 1,
+                takeTopPool = 14,
+            )
+            val trendingMovies = rotateWithSeed(
+                (trendRes as? ApiResult.Success)?.data?.optJSONArray("results")
+                    ?.let { parseMediaList(it, forcedMediaType = "movie") }
+                    .orEmpty()
+                    .filter { it.isMovie },
+                rngSeed + 2,
+                takeTopPool = 14,
+            )
+            val popularMovies = rotateWithSeed(
+                (popRes as? ApiResult.Success)?.data?.optJSONArray("results")
+                    ?.let { parseMediaList(it, forcedMediaType = "movie") }
+                    .orEmpty()
+                    .filter { it.isMovie },
+                rngSeed + 3,
+                takeTopPool = 14,
+            )
+
+            if (topMovies.isEmpty() && trendingMovies.isEmpty() && popularMovies.isEmpty()) {
+                val msg = (trendRes as? ApiResult.Error)?.message
+                    ?: (topRes as? ApiResult.Error)?.message
+                    ?: (popRes as? ApiResult.Error)?.message
+                    ?: "Unable to load movies from TMDB."
+                return@coroutineScope ApiResult.Error(msg)
+            }
+
+            val recSeed = recentSeed?.takeIf { it.isMovie } ?: trendingMovies.firstOrNull() ?: topMovies.firstOrNull()
+            val recMovies = if (recSeed != null) {
+                rotateWithSeed(
+                    (getRecommendations("movie", recSeed.id) as? ApiResult.Success)
+                        ?.data.orEmpty()
+                        .filter { it.isMovie },
+                    rngSeed + 4,
+                    takeTopPool = 14,
+                )
+            } else {
+                emptyList()
+            }
+
+            val hero = buildHeroPool(trendingMovies + topMovies + popularMovies, rngSeed)
+            val sections = buildList {
+                if (topMovies.isNotEmpty()) add(HomeTabSection("movie_top", "Top Rated Movies", topMovies))
+                if (trendingMovies.isNotEmpty()) add(HomeTabSection("movie_trending", "Trending Movies", trendingMovies))
+                if (popularMovies.isNotEmpty()) add(HomeTabSection("movie_popular", "Popular Movies", popularMovies))
+                if (recMovies.isNotEmpty()) add(HomeTabSection("movie_rec", "Recommended Movies", recMovies))
+            }
+            return@coroutineScope ApiResult.Success(HomeTabFeedData(tab, hero, sections))
+        }
+
+        if (tab == HomeTab.TV_SHOW) {
+            val topDeferred = async { tmdbFetch("/tv/top_rated?page=$topPage") }
+            val trendDeferred = async { tmdbFetch("/trending/tv/week?page=$primaryPage") }
+            val popDeferred = async { tmdbFetch("/tv/popular?page=$primaryPage") }
+
+            val topRes = topDeferred.await()
+            val trendRes = trendDeferred.await()
+            val popRes = popDeferred.await()
+
+            if (topRes is ApiResult.MissingToken || trendRes is ApiResult.MissingToken || popRes is ApiResult.MissingToken) {
+                return@coroutineScope ApiResult.MissingToken
+            }
+
+            val topTv = rotateWithSeed(
+                (topRes as? ApiResult.Success)?.data?.optJSONArray("results")
+                    ?.let { parseMediaList(it, forcedMediaType = "tv") }
+                    .orEmpty()
+                    .filter { !it.isMovie },
+                rngSeed + 1,
+                takeTopPool = 14,
+            )
+            val trendingTv = rotateWithSeed(
+                (trendRes as? ApiResult.Success)?.data?.optJSONArray("results")
+                    ?.let { parseMediaList(it, forcedMediaType = "tv") }
+                    .orEmpty()
+                    .filter { !it.isMovie },
+                rngSeed + 2,
+                takeTopPool = 14,
+            )
+            val popularTv = rotateWithSeed(
+                (popRes as? ApiResult.Success)?.data?.optJSONArray("results")
+                    ?.let { parseMediaList(it, forcedMediaType = "tv") }
+                    .orEmpty()
+                    .filter { !it.isMovie },
+                rngSeed + 3,
+                takeTopPool = 14,
+            )
+
+            if (topTv.isEmpty() && trendingTv.isEmpty() && popularTv.isEmpty()) {
+                val msg = (trendRes as? ApiResult.Error)?.message
+                    ?: (topRes as? ApiResult.Error)?.message
+                    ?: (popRes as? ApiResult.Error)?.message
+                    ?: "Unable to load TV shows from TMDB."
+                return@coroutineScope ApiResult.Error(msg)
+            }
+
+            val recSeed = recentSeed?.takeIf { !it.isMovie } ?: trendingTv.firstOrNull() ?: topTv.firstOrNull()
+            val recTv = if (recSeed != null) {
+                rotateWithSeed(
+                    (getRecommendations("tv", recSeed.id) as? ApiResult.Success)
+                        ?.data.orEmpty()
+                        .filter { !it.isMovie },
+                    rngSeed + 4,
+                    takeTopPool = 14,
+                )
+            } else {
+                emptyList()
+            }
+
+            val hero = buildHeroPool(trendingTv + topTv + popularTv, rngSeed)
+            val sections = buildList {
+                if (topTv.isNotEmpty()) add(HomeTabSection("tv_top", "Top Rated TV Shows", topTv))
+                if (trendingTv.isNotEmpty()) add(HomeTabSection("tv_trending", "Trending TV Shows", trendingTv))
+                if (popularTv.isNotEmpty()) add(HomeTabSection("tv_popular", "Popular TV Shows", popularTv))
+                if (recTv.isNotEmpty()) add(HomeTabSection("tv_rec", "Recommended TV Shows", recTv))
+            }
+            return@coroutineScope ApiResult.Success(HomeTabFeedData(tab, hero, sections))
+        }
+
+        // Strict genre tabs (Action, Comedy, Drama, Thriller, Sci-Fi, Horror, Romance, Animation, Documentary, Kids)
+        val movieGenreParam = tab.movieGenreIds.joinToString("|")
+        val tvGenreParam = tab.tvGenreIds.joinToString("|")
+        val movieExclude = tab.excludeMovieGenres?.let { "&without_genres=$it" }.orEmpty()
+        val tvExclude = tab.excludeTvGenres?.let { "&without_genres=$it" }.orEmpty()
+        val tvKeywordIds = tab.tvKeywordQuery?.let { getCachedKeywordIds(it) }.orEmpty()
+        val tvKeywordParam = tvKeywordIds.joinToString("|").takeIf { it.isNotBlank() }?.let { "&with_keywords=$it" }.orEmpty()
+        val movieMinVotes = if (tab == HomeTab.DOCUMENTARY) 80 else 250
+        val tvMinVotes = if (tab == HomeTab.DOCUMENTARY || tab == HomeTab.KIDS) 40 else 120
+
+        val topMovieDeferred = async {
+            tmdbFetch("/discover/movie?with_genres=$movieGenreParam$movieExclude&sort_by=vote_average.desc&vote_count.gte=$movieMinVotes&page=$topPage")
+        }
+        val popMovieDeferred = async {
+            tmdbFetch("/discover/movie?with_genres=$movieGenreParam$movieExclude&sort_by=popularity.desc&page=$primaryPage")
+        }
+        val topTvDeferred = async {
+            tmdbFetch("/discover/tv?with_genres=$tvGenreParam$tvExclude$tvKeywordParam&sort_by=vote_average.desc&vote_count.gte=$tvMinVotes&page=$topPage")
+        }
+        val popTvDeferred = async {
+            tmdbFetch("/discover/tv?with_genres=$tvGenreParam$tvExclude$tvKeywordParam&sort_by=popularity.desc&page=$primaryPage")
+        }
+
+        val topMovieRes = topMovieDeferred.await()
+        val popMovieRes = popMovieDeferred.await()
+        val topTvRes = topTvDeferred.await()
+        val popTvRes = popTvDeferred.await()
+
+        if (topMovieRes is ApiResult.MissingToken || popMovieRes is ApiResult.MissingToken ||
+            topTvRes is ApiResult.MissingToken || popTvRes is ApiResult.MissingToken
+        ) {
+            return@coroutineScope ApiResult.MissingToken
+        }
+
+        val topMovies = (topMovieRes as? ApiResult.Success)?.data?.optJSONArray("results")
+            ?.let { parseMediaList(it, forcedMediaType = "movie") }
+            .orEmpty()
+            .filter { tab.matchesStrict(it) }
+
+        val popMovies = (popMovieRes as? ApiResult.Success)?.data?.optJSONArray("results")
+            ?.let { parseMediaList(it, forcedMediaType = "movie") }
+            .orEmpty()
+            .filter { tab.matchesStrict(it) }
+
+        var topTv = (topTvRes as? ApiResult.Success)?.data?.optJSONArray("results")
+            ?.let { parseMediaList(it, forcedMediaType = "tv") }
+            .orEmpty()
+            .filter { tab.matchesStrict(it) }
+
+        var popTv = (popTvRes as? ApiResult.Success)?.data?.optJSONArray("results")
+            ?.let { parseMediaList(it, forcedMediaType = "tv") }
+            .orEmpty()
+            .filter { tab.matchesStrict(it) }
+
+        // If keyword-narrowed TV query (e.g. Horror/Romance TV) returned sparse results, fallback strictly to genre-only TV discover
+        if (tvKeywordParam.isNotBlank() && (topTv.size < 4 || popTv.size < 4)) {
+            val fbTopDeferred = if (topTv.size < 4) {
+                async {
+                    tmdbFetch("/discover/tv?with_genres=$tvGenreParam$tvExclude&sort_by=vote_average.desc&vote_count.gte=$tvMinVotes&page=$topPage")
+                }
+            } else null
+            val fbPopDeferred = if (popTv.size < 4) {
+                async {
+                    tmdbFetch("/discover/tv?with_genres=$tvGenreParam$tvExclude&sort_by=popularity.desc&page=$primaryPage")
+                }
+            } else null
+
+            fbTopDeferred?.await()?.let { fb ->
+                val extra = (fb as? ApiResult.Success)?.data?.optJSONArray("results")
+                    ?.let { parseMediaList(it, forcedMediaType = "tv") }
+                    .orEmpty()
+                    .filter { tab.matchesStrict(it) }
+                topTv = (topTv + extra).distinctBy { it.uniqueKey }
+            }
+            fbPopDeferred?.await()?.let { fb ->
+                val extra = (fb as? ApiResult.Success)?.data?.optJSONArray("results")
+                    ?.let { parseMediaList(it, forcedMediaType = "tv") }
+                    .orEmpty()
+                    .filter { tab.matchesStrict(it) }
+                popTv = (popTv + extra).distinctBy { it.uniqueKey }
+            }
+        }
+
+        // Strict page-1 recovery if a rotated page came back empty for niche genres
+        var finalPopMovies = popMovies
+        var finalTopMovies = topMovies
+        if (primaryPage > 1 && finalPopMovies.isEmpty()) {
+            val fb = tmdbFetch("/discover/movie?with_genres=$movieGenreParam$movieExclude&sort_by=popularity.desc&page=1")
+            finalPopMovies = (fb as? ApiResult.Success)?.data?.optJSONArray("results")
+                ?.let { parseMediaList(it, forcedMediaType = "movie") }
+                .orEmpty()
+                .filter { tab.matchesStrict(it) }
+        }
+        if (topPage > 1 && finalTopMovies.isEmpty()) {
+            val fb = tmdbFetch("/discover/movie?with_genres=$movieGenreParam$movieExclude&sort_by=vote_average.desc&vote_count.gte=40&page=1")
+            finalTopMovies = (fb as? ApiResult.Success)?.data?.optJSONArray("results")
+                ?.let { parseMediaList(it, forcedMediaType = "movie") }
+                .orEmpty()
+                .filter { tab.matchesStrict(it) }
+        }
+        if (primaryPage > 1 && popTv.isEmpty()) {
+            val fb = tmdbFetch("/discover/tv?with_genres=$tvGenreParam$tvExclude&sort_by=popularity.desc&page=1")
+            popTv = (fb as? ApiResult.Success)?.data?.optJSONArray("results")
+                ?.let { parseMediaList(it, forcedMediaType = "tv") }
+                .orEmpty()
+                .filter { tab.matchesStrict(it) }
+        }
+
+        val allEmpty = finalTopMovies.isEmpty() && finalPopMovies.isEmpty() && topTv.isEmpty() && popTv.isEmpty()
+        if (allEmpty && topMovieRes is ApiResult.Error && popMovieRes is ApiResult.Error &&
+            topTvRes is ApiResult.Error && popTvRes is ApiResult.Error
+        ) {
+            return@coroutineScope ApiResult.Error(popMovieRes.message)
+        }
+
+        val topMerged = rotateWithSeed(interleaveLists(finalTopMovies, topTv), rngSeed + 1, takeTopPool = 16)
+        val trendMoviesShuffled = rotateWithSeed(finalPopMovies, rngSeed + 2, takeTopPool = 14)
+        val trendTvShuffled = rotateWithSeed(popTv, rngSeed + 3, takeTopPool = 14)
+        val popularMerged = rotateWithSeed(
+            interleaveLists(trendMoviesShuffled.drop(4) + trendMoviesShuffled.take(4), trendTvShuffled.drop(4) + trendTvShuffled.take(4)),
+            rngSeed + 4,
+            takeTopPool = 16,
+        )
+
+        val hero = buildHeroPool(
+            interleaveLists(trendMoviesShuffled, trendTvShuffled) + topMerged,
+            rngSeed,
+        )
+
+        val label = tab.label
+        val sections = buildList {
+            if (topMerged.isNotEmpty()) {
+                add(HomeTabSection("${tab.name}_top", "Top Rated $label", topMerged, showTypeBadge = true))
+            }
+            if (trendMoviesShuffled.isNotEmpty()) {
+                add(HomeTabSection("${tab.name}_movies", "Trending $label Movies", trendMoviesShuffled))
+            }
+            if (trendTvShuffled.isNotEmpty()) {
+                add(HomeTabSection("${tab.name}_tv", "Trending $label Series", trendTvShuffled))
+            }
+            if (popularMerged.isNotEmpty()) {
+                add(HomeTabSection("${tab.name}_popular", "Popular $label", popularMerged, showTypeBadge = true))
+            }
+        }
+
+        ApiResult.Success(HomeTabFeedData(tab = tab, heroItems = hero, sections = sections))
     }
 
     suspend fun discoverByGenre(movieGenreId: Int, tvGenreId: Int): ApiResult<List<MediaItem>> = coroutineScope {
@@ -421,13 +1142,20 @@ class TmdbRepository(
         ApiResult.Success(merged.take(15))
     }
 
-    suspend fun loadHomeFeed(recentSeed: MediaItem? = null): ApiResult<HomeFeedData> = coroutineScope {
+    suspend fun loadHomeFeed(
+        recentSeed: MediaItem? = null,
+        refreshSeed: Int = 0,
+    ): ApiResult<HomeFeedData> = coroutineScope {
         if (!hasValidToken()) return@coroutineScope ApiResult.MissingToken
 
-        val topRatedDeferred = async { getTopRatedMerged() }
-        val trendingMoviesDeferred = async { getTrendingMovies() }
-        val trendingTvDeferred = async { getTrendingTv() }
-        val kidsDeferred = async { getKidsContent() }
+        val topPage = 1 + (kotlin.math.abs(refreshSeed) % 3)
+        val trendPage = 1 + (kotlin.math.abs(refreshSeed + 1) % 2)
+        val kidsPage = 1 + (kotlin.math.abs(refreshSeed + 2) % 3)
+
+        val topRatedDeferred = async { getTopRatedMerged(page = topPage) }
+        val trendingMoviesDeferred = async { getTrendingMovies(page = trendPage) }
+        val trendingTvDeferred = async { getTrendingTv(page = trendPage) }
+        val kidsDeferred = async { getKidsContent(page = kidsPage) }
 
         val topRatedRes = topRatedDeferred.await()
         val trendingMoviesRes = trendingMoviesDeferred.await()
@@ -441,10 +1169,26 @@ class TmdbRepository(
             return@coroutineScope ApiResult.MissingToken
         }
 
-        val topRated = (topRatedRes as? ApiResult.Success)?.data.orEmpty()
-        val trendingMovies = (trendingMoviesRes as? ApiResult.Success)?.data.orEmpty()
-        val trendingTv = (trendingTvRes as? ApiResult.Success)?.data.orEmpty()
-        val kidsItems = (kidsRes as? ApiResult.Success)?.data.orEmpty()
+        val topRated = rotateWithSeed(
+            (topRatedRes as? ApiResult.Success)?.data.orEmpty(),
+            refreshSeed + 11,
+            takeTopPool = 16,
+        )
+        val trendingMovies = rotateWithSeed(
+            (trendingMoviesRes as? ApiResult.Success)?.data.orEmpty(),
+            refreshSeed + 23,
+            takeTopPool = 14,
+        )
+        val trendingTv = rotateWithSeed(
+            (trendingTvRes as? ApiResult.Success)?.data.orEmpty(),
+            refreshSeed + 37,
+            takeTopPool = 14,
+        )
+        val kidsItems = rotateWithSeed(
+            (kidsRes as? ApiResult.Success)?.data.orEmpty(),
+            refreshSeed + 47,
+            takeTopPool = 14,
+        )
 
         if (topRated.isEmpty() && trendingMovies.isEmpty() && trendingTv.isEmpty()) {
             val errorMsg = (topRatedRes as? ApiResult.Error)?.message
@@ -454,15 +1198,20 @@ class TmdbRepository(
             return@coroutineScope ApiResult.Error(errorMsg)
         }
 
-        val featured = trendingMovies.firstOrNull { !it.backdropPath.isNullOrBlank() }
+        val heroCandidates = interleaveLists(trendingMovies, trendingTv)
+        val featured = heroCandidates.firstOrNull { !it.backdropPath.isNullOrBlank() }
             ?: topRated.firstOrNull { !it.backdropPath.isNullOrBlank() }
             ?: trendingTv.firstOrNull()
 
         val recommendationSeed = recentSeed ?: featured ?: topRated.firstOrNull()
         val recommended = if (recommendationSeed != null) {
-            (getRecommendations(recommendationSeed.mediaType, recommendationSeed.id) as? ApiResult.Success)
-                ?.data
-                .orEmpty()
+            rotateWithSeed(
+                (getRecommendations(recommendationSeed.mediaType, recommendationSeed.id) as? ApiResult.Success)
+                    ?.data
+                    .orEmpty(),
+                refreshSeed + 59,
+                takeTopPool = 12,
+            )
         } else {
             emptyList()
         }
@@ -478,6 +1227,60 @@ class TmdbRepository(
                 recommendedFromTitle = recommendationSeed?.title,
             )
         )
+    }
+
+    suspend fun getPersonDetail(personId: Int): ApiResult<PersonDetail> {
+        return when (val result = tmdbFetch("/person/$personId?append_to_response=combined_credits")) {
+            is ApiResult.MissingToken -> ApiResult.MissingToken
+            is ApiResult.Error -> ApiResult.Error(result.message)
+            is ApiResult.Success -> {
+                val obj = result.data
+                val name = obj.optString("name").ifBlank { "Unknown" }
+                val biography = obj.optString("biography").takeIf { it != "null" }.orEmpty()
+                val birthday = obj.optString("birthday").takeIf { it.isNotBlank() && it != "null" }
+                val deathday = obj.optString("deathday").takeIf { it.isNotBlank() && it != "null" }
+                val placeOfBirth = obj.optString("place_of_birth").takeIf { it.isNotBlank() && it != "null" }
+                val knownForDepartment = obj.optString("known_for_department").takeIf { it.isNotBlank() && it != "null" }
+                val profilePath = obj.optString("profile_path").takeIf { it.isNotBlank() && it != "null" }
+
+                val creditsObj = obj.optJSONObject("combined_credits")
+                val merged = LinkedHashMap<String, MediaItem>()
+
+                fun collectCredits(arr: JSONArray?) {
+                    if (arr == null) return
+                    for (i in 0 until arr.length()) {
+                        val entry = arr.optJSONObject(i) ?: continue
+                        val mediaType = entry.optString("media_type")
+                        if (mediaType != "movie" && mediaType != "tv") continue
+                        val item = parseMediaObject(entry, forcedMediaType = mediaType) ?: continue
+                        merged.putIfAbsent(item.uniqueKey, item)
+                    }
+                }
+
+                collectCredits(creditsObj?.optJSONArray("cast"))
+                collectCredits(creditsObj?.optJSONArray("crew"))
+
+                val sortedCredits = merged.values.sortedWith(
+                    compareByDescending<MediaItem> { !it.posterPath.isNullOrBlank() }
+                        .thenByDescending { it.popularity }
+                        .thenByDescending { it.voteCount }
+                )
+
+                ApiResult.Success(
+                    PersonDetail(
+                        id = obj.optInt("id", personId),
+                        name = name,
+                        biography = biography,
+                        birthday = birthday,
+                        deathday = deathday,
+                        placeOfBirth = placeOfBirth,
+                        knownForDepartment = knownForDepartment,
+                        profilePath = profilePath,
+                        credits = sortedCredits,
+                    )
+                )
+            }
+        }
     }
 
     suspend fun getMediaDetail(mediaType: String, id: Int): ApiResult<MediaDetail> {
@@ -645,6 +1448,8 @@ class TmdbRepository(
             voteAverage = obj.optDouble("vote_average", 0.0),
             voteCount = obj.optInt("vote_count", 0),
             genreIds = genreIds,
+            originalLanguage = obj.optString("original_language").takeIf { it.isNotBlank() && it != "null" },
+            popularity = obj.optDouble("popularity", 0.0),
         )
     }
 }

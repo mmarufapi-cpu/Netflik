@@ -197,6 +197,243 @@ object AdBlocker {
             document.head.appendChild(style);
         })();
     """
+
+    // Keep subtitle/caption/settings menus cleanly above video play/pause/skip overlays
+    // without calling stopPropagation() (preserves React 18+ delegated click handling).
+    const val PLAYER_MENU_GUARD_JS = """
+        (function() {
+            if (window.__netflikMenuGuardApplied) return;
+            window.__netflikMenuGuardApplied = true;
+
+            var MENU_SEL = '[role="menu"], [role="dialog"], [role="listbox"], [data-radix-popper-content-wrapper], [data-floating-ui-portal], .vjs-menu, .plyr__menu__container, .jw-settings-menu, .art-setting-panel, .art-selector-list, .shaka-overflow-menu, .shaka-text-languages, .shaka-resolutions, [class*="subtitle" i][class*="menu" i], [class*="caption" i][class*="menu" i], [class*="settings" i][class*="menu" i], [class*="settings-panel" i], [class*="quality" i][class*="menu" i]';
+            var PLAY_OVERLAY_SEL = '.vjs-big-play-button, .plyr__control--overlaid, .jw-display-icon-container, .jw-display, .art-state, [class*="big-play" i], [class*="center-play" i], [class*="center-controls" i], [class*="play-overlay" i]';
+
+            function applyToDoc(doc) {
+                if (!doc || !doc.head || doc.getElementById('netflik-menu-guard-style')) return;
+                var st = doc.createElement('style');
+                st.id = 'netflik-menu-guard-style';
+                st.textContent =
+                    MENU_SEL + ' { z-index: 2147483000 !important; pointer-events: auto !important; isolation: isolate !important; } ' +
+                    'html[data-netflik-menu-open="1"] ' + PLAY_OVERLAY_SEL + ' { z-index: 1 !important; pointer-events: none !important; opacity: 0 !important; transition: opacity 120ms ease !important; }';
+                doc.head.appendChild(st);
+
+                function isVisibleMenu(el) {
+                    if (!el || el.nodeType !== 1) return false;
+                    var cs = doc.defaultView ? doc.defaultView.getComputedStyle(el) : null;
+                    if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') <= 0.05) return false;
+                    var r = el.getBoundingClientRect();
+                    return r.width > 40 && r.height > 30;
+                }
+
+                function syncMenuFlag() {
+                    try {
+                        var nodes = doc.querySelectorAll(MENU_SEL);
+                        var open = false;
+                        for (var i = 0; i < nodes.length; i++) {
+                            var n = nodes[i];
+                            if (isVisibleMenu(n)) {
+                                open = true;
+                                break;
+                            }
+                        }
+                        if (open) {
+                            doc.documentElement.setAttribute('data-netflik-menu-open', '1');
+                        } else {
+                            doc.documentElement.removeAttribute('data-netflik-menu-open');
+                        }
+                    } catch (e) {}
+                }
+
+                var raf = null;
+                function scheduleSync() {
+                    if (raf) return;
+                    raf = (doc.defaultView || window).requestAnimationFrame(function() {
+                        raf = null;
+                        syncMenuFlag();
+                    });
+                }
+
+                try {
+                    var obs = new MutationObserver(scheduleSync);
+                    obs.observe(doc.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'aria-expanded', 'data-state'] });
+                } catch (e) {}
+                doc.addEventListener('click', function() { setTimeout(syncMenuFlag, 30); }, true);
+                syncMenuFlag();
+            }
+
+            applyToDoc(document);
+            try {
+                var frames = document.querySelectorAll('iframe');
+                for (var i = 0; i < frames.length; i++) {
+                    try {
+                        if (frames[i].contentDocument) applyToDoc(frames[i].contentDocument);
+                        frames[i].addEventListener('load', function() {
+                            try { if (this.contentDocument) applyToDoc(this.contentDocument); } catch (e) {}
+                        });
+                    } catch (e) {}
+                }
+            } catch (e) {}
+        })();
+    """
+    // Passively observe HTML5 video playback state for unified Netflik Play/Pause UI
+    const val PLAYBACK_STATE_OBSERVER_JS = """
+        (function() {
+            if (window.__netflikPlaybackObsApplied) return;
+            window.__netflikPlaybackObsApplied = true;
+            window.__netflikVideoState = 'UNKNOWN';
+
+            function bindVideo(v) {
+                if (!v || v.__netflikBound) return;
+                v.__netflikBound = true;
+                v.addEventListener('play', function() { window.__netflikVideoState = 'PLAYING'; });
+                v.addEventListener('playing', function() { window.__netflikVideoState = 'PLAYING'; });
+                v.addEventListener('pause', function() { window.__netflikVideoState = 'PAUSED'; });
+                v.addEventListener('ended', function() { window.__netflikVideoState = 'PAUSED'; });
+                v.addEventListener('canplay', function() {
+                    if (window.__netflikVideoState === 'UNKNOWN') {
+                        window.__netflikVideoState = v.paused ? 'PAUSED' : 'PLAYING';
+                    }
+                });
+                v.addEventListener('error', function() { window.__netflikVideoState = 'DEAD_ERROR'; });
+            }
+
+            function scan(doc) {
+                if (!doc) return;
+                try {
+                    var vids = doc.querySelectorAll('video');
+                    for (var i = 0; i < vids.length; i++) bindVideo(vids[i]);
+                    var frames = doc.querySelectorAll('iframe');
+                    for (var j = 0; j < frames.length; j++) {
+                        try {
+                            if (frames[j].contentDocument) scan(frames[j].contentDocument);
+                        } catch (e) {}
+                    }
+                } catch (e) {}
+            }
+
+            scan(document);
+            try {
+                var mo = new MutationObserver(function() { scan(document); });
+                mo.observe(document.documentElement, { childList: true, subtree: true });
+            } catch (e) {}
+        })();
+    """
+
+    // Probe the active embed page to detect dead/404/empty streams vs working players
+    const val PROBE_STREAM_JS = """
+        (function() {
+            try {
+                var hasVideoError = false;
+                var foundVideo = false;
+                var result = null;
+
+                function inspectDoc(doc) {
+                    if (!doc) return;
+                    try {
+                        var vids = doc.querySelectorAll('video');
+                        for (var i = 0; i < vids.length; i++) {
+                            var v = vids[i];
+                            foundVideo = true;
+                            if (v.error) {
+                                hasVideoError = true;
+                                continue;
+                            }
+                            if (!v.paused && !v.ended && v.readyState >= 2) {
+                                result = 'PLAYING';
+                                return;
+                            }
+                            if (v.paused && (v.currentTime > 0 || v.readyState >= 2)) {
+                                if (!result) result = 'PAUSED';
+                            } else if (v.readyState >= 1) {
+                                if (!result) result = 'READY';
+                            }
+                        }
+                        var frames = doc.querySelectorAll('iframe');
+                        for (var j = 0; j < frames.length; j++) {
+                            try {
+                                if (frames[j].contentDocument) {
+                                    inspectDoc(frames[j].contentDocument);
+                                    if (result === 'PLAYING') return;
+                                }
+                            } catch (e) {}
+                        }
+                    } catch (e) {}
+                }
+
+                inspectDoc(document);
+                if (result === 'PLAYING' || result === 'PAUSED' || result === 'READY') {
+                    return result;
+                }
+                if (hasVideoError && !result) {
+                    return 'DEAD_ERROR';
+                }
+
+                var title = (document.title || '').toLowerCase();
+                var bodyText = (document.body && document.body.innerText ? document.body.innerText : '').trim().toLowerCase();
+                var deadPhrases = [
+                    'video not found', 'movie not found', 'media not found', 'content not found',
+                    'content not available', 'this video is unavailable', 'video is unavailable',
+                    'media is unavailable', 'no sources found', 'no streams available',
+                    'no stream available', 'error loading player', 'failed to load media',
+                    'file was deleted', 'has been removed', 'bad gateway', 'service unavailable',
+                    'origin is unreachable', 'error 404', '404 not found', 'page not found',
+                    'error 500', 'error 502', 'error 503', 'error 504', '502 bad gateway',
+                    '503 service', '504 gateway'
+                ];
+                var looksLikeErrorPage = bodyText.length < 1400 ||
+                    title.indexOf('404') !== -1 ||
+                    title.indexOf('not found') !== -1 ||
+                    title.indexOf('bad gateway') !== -1 ||
+                    title.indexOf('502') !== -1 ||
+                    title.indexOf('503') !== -1 ||
+                    title.indexOf('504') !== -1;
+
+                if (looksLikeErrorPage) {
+                    for (var k = 0; k < deadPhrases.length; k++) {
+                        if (bodyText.indexOf(deadPhrases[k]) !== -1 || title.indexOf(deadPhrases[k]) !== -1) {
+                            return 'DEAD_ERROR';
+                        }
+                    }
+                }
+
+                var hasLargeIframe = false;
+                var allFrames = document.querySelectorAll('iframe');
+                for (var f = 0; f < allFrames.length; f++) {
+                    var r = allFrames[f].getBoundingClientRect();
+                    var src = (allFrames[f].getAttribute('src') || '').toLowerCase();
+                    if (r.width >= 180 && r.height >= 100 && src !== 'about:blank') {
+                        hasLargeIframe = true;
+                        break;
+                    }
+                }
+                if (hasLargeIframe) return 'IFRAME_READY';
+
+                if (!foundVideo && bodyText.length < 30 && allFrames.length === 0) {
+                    return 'EMPTY';
+                }
+                return 'LOADING';
+            } catch (e) {
+                return 'LOADING';
+            }
+        })();
+    """
+}
+
+enum class StreamProbeState {
+    LOADING,
+    READY,
+    IFRAME_READY,
+    PLAYING,
+    PAUSED,
+    DEAD_ERROR,
+    EMPTY;
+
+    companion object {
+        fun fromJsValue(raw: String?): StreamProbeState {
+            val clean = raw?.trim()?.removeSurrounding("\"")?.uppercase().orEmpty()
+            return entries.firstOrNull { it.name == clean } ?: LOADING
+        }
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -205,19 +442,36 @@ fun EmbedPlayerScreen(
     embedUrl: String,
     modifier: Modifier = Modifier,
     reloadKey: Int = 0,
+    playPauseSignal: Int = 0,
+    probeSignal: Int = 0,
+    scanTracksSignal: Int = 0,
+    selectAudioSignal: Pair<Int, String> = 0 to "",
+    selectSubtitleSignal: Pair<Int, String> = 0 to "",
+    playbackSpeedSignal: Pair<Int, Float> = 0 to 1.0f,
+    preferredAudioLang: String = "original",
+    preferredSubtitleLang: String = "off",
     seekSignal: Pair<Int, Int> = 0 to 0,
     onAdBlocked: () -> Unit = {},
     onProgressChanged: (Int) -> Unit = {},
     onPageReady: () -> Unit = {},
+    onPlaybackStateChanged: (Boolean) -> Unit = {},
+    onProbeResult: (StreamProbeState) -> Unit = {},
+    onTracksScanned: (PlayerTracksSnapshot) -> Unit = {},
     onShowCustomView: (View, WebChromeClient.CustomViewCallback) -> Unit = { _, _ -> },
     onHideCustomView: () -> Unit = {},
     onLoadError: (String) -> Unit = {},
 ) {
-    // Keep currentAllowedHost fresh whenever the user switches embed sources
+    // Keep currentAllowedHost fresh whenever the user switches embed streams
+    val currentEmbedUrl by rememberUpdatedState(embedUrl)
     val currentAllowedHost by rememberUpdatedState(Uri.parse(embedUrl).host?.lowercase())
     val currentOnAdBlocked by rememberUpdatedState(onAdBlocked)
     val currentOnProgressChanged by rememberUpdatedState(onProgressChanged)
     val currentOnPageReady by rememberUpdatedState(onPageReady)
+    val currentOnPlaybackStateChanged by rememberUpdatedState(onPlaybackStateChanged)
+    val currentOnProbeResult by rememberUpdatedState(onProbeResult)
+    val currentOnTracksScanned by rememberUpdatedState(onTracksScanned)
+    val currentPreferredAudio by rememberUpdatedState(preferredAudioLang)
+    val currentPreferredSub by rememberUpdatedState(preferredSubtitleLang)
     val currentOnShowCustomView by rememberUpdatedState(onShowCustomView)
     val currentOnHideCustomView by rememberUpdatedState(onHideCustomView)
     val currentOnLoadError by rememberUpdatedState(onLoadError)
@@ -226,8 +480,126 @@ fun EmbedPlayerScreen(
 
     LaunchedEffect(reloadKey) {
         if (reloadKey > 0) {
-            webViewRef?.reload()
+            webViewRef?.apply {
+                stopLoading()
+                loadUrl(currentEmbedUrl)
+            }
         }
+    }
+
+    LaunchedEffect(playPauseSignal) {
+        if (playPauseSignal > 0) {
+            val js = """
+                (function() {
+                    var handled = false;
+                    var finalState = 'TOGGLED';
+                    function tryToggle(doc) {
+                        if (!doc) return;
+                        try {
+                            var vids = doc.querySelectorAll('video');
+                            for (var i = 0; i < vids.length; i++) {
+                                var v = vids[i];
+                                if (v.paused || v.ended) {
+                                    var p = v.play();
+                                    if (p && typeof p.catch === 'function') p.catch(function(){});
+                                    finalState = 'PLAYING';
+                                } else {
+                                    v.pause();
+                                    finalState = 'PAUSED';
+                                }
+                                handled = true;
+                                return;
+                            }
+                            var frames = doc.querySelectorAll('iframe');
+                            for (var j = 0; j < frames.length; j++) {
+                                try {
+                                    if (frames[j].contentDocument) {
+                                        tryToggle(frames[j].contentDocument);
+                                        if (handled) return;
+                                    }
+                                } catch (e) {}
+                            }
+                        } catch (e) {}
+                    }
+                    tryToggle(document);
+                    if (!handled) {
+                        var ev = new KeyboardEvent('keydown', { key: ' ', code: 'Space', keyCode: 32, which: 32, bubbles: true, cancelable: true });
+                        (document.activeElement || document.body || document).dispatchEvent(ev);
+                        document.dispatchEvent(ev);
+                        window.dispatchEvent(ev);
+                    }
+                    return finalState;
+                })();
+            """.trimIndent()
+            webViewRef?.evaluateJavascript(js) { raw ->
+                when (raw?.trim()?.removeSurrounding("\"")) {
+                    "PLAYING" -> currentOnPlaybackStateChanged(true)
+                    "PAUSED" -> currentOnPlaybackStateChanged(false)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(probeSignal) {
+        if (probeSignal > 0) {
+            webViewRef?.evaluateJavascript(AdBlocker.PROBE_STREAM_JS) { raw ->
+                val state = StreamProbeState.fromJsValue(raw)
+                if (state == StreamProbeState.PLAYING) {
+                    currentOnPlaybackStateChanged(true)
+                } else if (state == StreamProbeState.PAUSED) {
+                    currentOnPlaybackStateChanged(false)
+                }
+                currentOnProbeResult(state)
+            }
+        }
+    }
+
+    LaunchedEffect(scanTracksSignal) {
+        if (scanTracksSignal > 0) {
+            webViewRef?.evaluateJavascript(PlayerTrackBridge.SCAN_TRACKS_JS) { raw ->
+                currentOnTracksScanned(PlayerTrackBridge.parseSnapshot(raw))
+            }
+        }
+    }
+
+    LaunchedEffect(selectAudioSignal.first) {
+        if (selectAudioSignal.first > 0 && selectAudioSignal.second.isNotBlank()) {
+            webViewRef?.evaluateJavascript(
+                PlayerTrackBridge.buildSelectAudioJs(selectAudioSignal.second),
+                null,
+            )
+            webViewRef?.evaluateJavascript(PlayerTrackBridge.SCAN_TRACKS_JS) { raw ->
+                currentOnTracksScanned(PlayerTrackBridge.parseSnapshot(raw))
+            }
+        }
+    }
+
+    LaunchedEffect(selectSubtitleSignal.first) {
+        if (selectSubtitleSignal.first > 0 && selectSubtitleSignal.second.isNotBlank()) {
+            webViewRef?.evaluateJavascript(
+                PlayerTrackBridge.buildSelectSubtitleJs(selectSubtitleSignal.second),
+                null,
+            )
+            webViewRef?.evaluateJavascript(PlayerTrackBridge.SCAN_TRACKS_JS) { raw ->
+                currentOnTracksScanned(PlayerTrackBridge.parseSnapshot(raw))
+            }
+        }
+    }
+
+    LaunchedEffect(playbackSpeedSignal.first) {
+        if (playbackSpeedSignal.first > 0) {
+            webViewRef?.evaluateJavascript(
+                PlayerTrackBridge.buildPlaybackSpeedJs(playbackSpeedSignal.second),
+                null,
+            )
+        }
+    }
+
+    LaunchedEffect(preferredAudioLang, preferredSubtitleLang) {
+        webViewRef?.evaluateJavascript(
+            PlayerTrackBridge.buildLanguageLockJs(preferredAudioLang, preferredSubtitleLang),
+            null,
+        )
     }
 
     LaunchedEffect(seekSignal.first) {
@@ -319,6 +691,8 @@ fun EmbedPlayerScreen(
 
                 webChromeClient = object : WebChromeClient() {
                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                        val url = view?.url.orEmpty()
+                        if (url.isBlank() || url == "about:blank") return
                         currentOnProgressChanged(newProgress)
                     }
 
@@ -378,6 +752,11 @@ fun EmbedPlayerScreen(
                     ) {
                         super.onReceivedError(view, request, error)
                         if (request?.isForMainFrame == true) {
+                            val reqUrl = request.url?.toString().orEmpty()
+                            if (reqUrl.isBlank() || reqUrl == "about:blank") return
+                            val reqHost = request.url?.host?.lowercase()
+                            val allowed = currentAllowedHost
+                            if (allowed != null && reqHost != null && !reqHost.endsWith(allowed)) return
                             val msg = error?.description?.toString().orEmpty().ifBlank { "Stream failed" }
                             view?.post { currentOnLoadError(msg) }
                         }
@@ -390,14 +769,30 @@ fun EmbedPlayerScreen(
                     ) {
                         super.onReceivedHttpError(view, request, errorResponse)
                         if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 0) >= 400) {
+                            val reqUrl = request.url?.toString().orEmpty()
+                            if (reqUrl.isBlank() || reqUrl == "about:blank") return
+                            val reqHost = request.url?.host?.lowercase()
+                            val allowed = currentAllowedHost
+                            if (allowed != null && reqHost != null && !reqHost.endsWith(allowed)) return
                             view?.post { currentOnLoadError("HTTP ${errorResponse?.statusCode}") }
                         }
                     }
 
-                    // Hide common overlay elements after page load
+                    // Hide common overlay elements, guard menus, and observe playback after page load
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
+                        if (url.isNullOrBlank() || url == "about:blank") return
+                        val finishedHost = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull()
+                        val allowed = currentAllowedHost
+                        if (allowed != null && finishedHost != null && !finishedHost.endsWith(allowed)) return
                         view?.evaluateJavascript(AdBlocker.HIDE_OVERLAYS_JS, null)
+                        view?.evaluateJavascript(AdBlocker.PLAYER_MENU_GUARD_JS, null)
+                        view?.evaluateJavascript(PlayerTrackBridge.SIMPLIFY_MENUS_JS, null)
+                        view?.evaluateJavascript(AdBlocker.PLAYBACK_STATE_OBSERVER_JS, null)
+                        view?.evaluateJavascript(
+                            PlayerTrackBridge.buildLanguageLockJs(currentPreferredAudio, currentPreferredSub),
+                            null,
+                        )
                         view?.post { currentOnPageReady() }
                     }
                 }
@@ -412,7 +807,13 @@ fun EmbedPlayerScreen(
             if (webView.tag != embedUrl) {
                 webView.tag = embedUrl
                 webView.stopLoading()
-                webView.loadUrl(embedUrl)
+                webView.clearHistory()
+                webView.loadUrl("about:blank")
+                webView.post {
+                    if (webView.tag == embedUrl) {
+                        webView.loadUrl(embedUrl)
+                    }
+                }
             }
         }
     )

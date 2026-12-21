@@ -4,16 +4,26 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ApiResult
+import com.example.data.CastMember
+import com.example.data.EpisodeItem
+import com.example.data.HomeTab
+import com.example.data.HomeTabFeedData
 import com.example.data.MediaItem
 import com.example.data.PreferencesRepository
+import com.example.data.SearchIntent
+import com.example.data.SeasonSummary
 import com.example.data.TmdbRepository
 import com.example.data.WatchHistoryEntry
+import com.example.tv.IptvRepository
+import com.example.tv.TvUiState
 import com.example.ui.screens.AUTO_SOURCE_ID
 import com.example.ui.screens.DetailUiState
 import com.example.ui.screens.HomeUiState
+import com.example.ui.screens.PersonUiState
 import com.example.ui.screens.PlayerLaunchArgs
 import com.example.ui.screens.SearchUiState
 import com.example.ui.screens.netflikMoods
+import kotlin.random.Random
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -37,11 +47,13 @@ sealed interface AppOverlay {
     data class Detail(val item: MediaItem) : AppOverlay
     data class Player(val args: PlayerLaunchArgs) : AppOverlay
     data class SectionList(val title: String, val items: List<MediaItem>) : AppOverlay
+    data class Person(val member: CastMember) : AppOverlay
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val tmdbRepository = TmdbRepository()
+    private val iptvRepository = IptvRepository()
     private val prefsRepository = PreferencesRepository(application.applicationContext)
 
     val watchlist: StateFlow<List<MediaItem>> = prefsRepository.watchlist
@@ -67,6 +79,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val darkMode: StateFlow<Boolean> = prefsRepository.darkMode
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    val themeMode: StateFlow<String> = prefsRepository.themeMode
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "system")
+
+    val tvFavorites: StateFlow<Set<String>> = prefsRepository.tvFavorites
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    val tvAutoSwitch: StateFlow<Boolean> = prefsRepository.tvAutoSwitch
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    val preferredAudioLang: StateFlow<String> = prefsRepository.preferredAudioLang
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "original")
+
+    val preferredSubtitleLang: StateFlow<String> = prefsRepository.preferredSubtitleLang
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "off")
 
     val hasDefaultToken: Boolean
         get() {
@@ -94,14 +121,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _homeState = MutableStateFlow<HomeUiState>(HomeUiState.Loading)
     val homeState: StateFlow<HomeUiState> = _homeState.asStateFlow()
 
-    private val _selectedHomeCategory = MutableStateFlow<String?>(null)
-    val selectedHomeCategory: StateFlow<String?> = _selectedHomeCategory.asStateFlow()
+    private val _activeHomeTab = MutableStateFlow(HomeTab.ALL)
+    val activeHomeTab: StateFlow<HomeTab> = _activeHomeTab.asStateFlow()
 
-    private val _homeCategoryItems = MutableStateFlow<List<MediaItem>>(emptyList())
-    val homeCategoryItems: StateFlow<List<MediaItem>> = _homeCategoryItems.asStateFlow()
+    private val _activeTabFeed = MutableStateFlow<HomeTabFeedData?>(null)
+    val activeTabFeed: StateFlow<HomeTabFeedData?> = _activeTabFeed.asStateFlow()
 
-    private val _isLoadingHomeCategory = MutableStateFlow(false)
-    val isLoadingHomeCategory: StateFlow<Boolean> = _isLoadingHomeCategory.asStateFlow()
+    private val _isLoadingHomeTab = MutableStateFlow(false)
+    val isLoadingHomeTab: StateFlow<Boolean> = _isLoadingHomeTab.asStateFlow()
+
+    private val _homeTabError = MutableStateFlow<String?>(null)
+    val homeTabError: StateFlow<String?> = _homeTabError.asStateFlow()
+
+    private val _isRefreshingHome = MutableStateFlow(false)
+    val isRefreshingHome: StateFlow<Boolean> = _isRefreshingHome.asStateFlow()
 
     private val _moodBackdrops = MutableStateFlow<Map<String, String>>(emptyMap())
     val moodBackdrops: StateFlow<Map<String, String>> = _moodBackdrops.asStateFlow()
@@ -115,10 +148,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _detailState = MutableStateFlow<DetailUiState>(DetailUiState.Loading)
     val detailState: StateFlow<DetailUiState> = _detailState.asStateFlow()
 
+    private val _personState = MutableStateFlow<PersonUiState>(PersonUiState.Loading)
+    val personState: StateFlow<PersonUiState> = _personState.asStateFlow()
+
+    private val _playerSeasons = MutableStateFlow<List<SeasonSummary>>(emptyList())
+    val playerSeasons: StateFlow<List<SeasonSummary>> = _playerSeasons.asStateFlow()
+
+    private val _playerSelectedSeason = MutableStateFlow(1)
+    val playerSelectedSeason: StateFlow<Int> = _playerSelectedSeason.asStateFlow()
+
+    private val _playerEpisodes = MutableStateFlow<List<EpisodeItem>>(emptyList())
+    val playerEpisodes: StateFlow<List<EpisodeItem>> = _playerEpisodes.asStateFlow()
+
+    private val _isLoadingPlayerEpisodes = MutableStateFlow(false)
+    val isLoadingPlayerEpisodes: StateFlow<Boolean> = _isLoadingPlayerEpisodes.asStateFlow()
+
+    private val _tvUiState = MutableStateFlow<TvUiState>(TvUiState.Loading)
+    val tvUiState: StateFlow<TvUiState> = _tvUiState.asStateFlow()
+
+    private var homeRefreshSeed: Int = Random.nextInt(1, 100_000)
+    private val tabFeedCache = mutableMapOf<HomeTab, HomeTabFeedData>()
+
+    private var homeJob: Job? = null
+    private var refreshJob: Job? = null
+    private var homeTabJob: Job? = null
     private var searchJob: Job? = null
+    private var loadMoreSearchJob: Job? = null
+    private var searchPaginationContext: TmdbRepository.SearchPaginationContext? = null
     private var detailJob: Job? = null
+    private var personJob: Job? = null
     private var episodesJob: Job? = null
-    private var homeCategoryJob: Job? = null
+    private var playerEpisodesJob: Job? = null
+    private var tvChannelsJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -161,11 +222,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     tmdbRepository.updateCustomToken(normalized)
                     _showTokenDialog.value = false
                     _isSavingToken.value = false
+                    tabFeedCache.clear()
                     loadHome()
+                    if (_activeHomeTab.value != HomeTab.ALL) {
+                        loadTabFeed(_activeHomeTab.value, forceReload = true)
+                    }
                     if (_searchQuery.value.isNotBlank()) {
                         submitSearch(_searchQuery.value)
                     }
                     retryCurrentDetail()
+                    retryCurrentPerson()
                 }
                 ApiResult.MissingToken -> {
                     _isSavingToken.value = false
@@ -187,8 +253,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _tokenError.value = null
             _showTokenDialog.value = false
             _isSavingToken.value = false
+            tabFeedCache.clear()
+            _activeHomeTab.value = HomeTab.ALL
+            _activeTabFeed.value = null
+            _homeTabError.value = null
+            _isLoadingHomeTab.value = false
             loadHome()
             if (_searchQuery.value.isNotBlank()) {
+                loadMoreSearchJob?.cancel()
+                searchPaginationContext = null
                 _searchState.value = SearchUiState.Idle
             }
         }
@@ -199,10 +272,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadHome() {
-        viewModelScope.launch {
+        homeJob?.cancel()
+        homeJob = viewModelScope.launch {
             _homeState.value = HomeUiState.Loading
-            val seed = prefsRepository.watchHistory.first().firstOrNull()?.item
-            val res = tmdbRepository.loadHomeFeed(seed)
+            val seed = runCatching { prefsRepository.watchHistory.first().firstOrNull()?.item }.getOrNull()
+            val res = tmdbRepository.loadHomeFeed(seed, refreshSeed = homeRefreshSeed)
             _homeState.value = when (res) {
                 is ApiResult.Success -> {
                     loadMoodBackdropsIfNeeded(res.data.trendingMovies + res.data.topRated + res.data.trendingTv)
@@ -211,6 +285,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ApiResult.MissingToken -> HomeUiState.MissingToken
                 is ApiResult.Error -> HomeUiState.Error(res.message)
             }
+        }
+    }
+
+    fun refreshHome() {
+        if (_isRefreshingHome.value) return
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            _isRefreshingHome.value = true
+            // Advance seed so every pull-to-refresh surfaces fresh movies & shows
+            homeRefreshSeed += Random.nextInt(1, 997)
+            tabFeedCache.clear()
+
+            val seed = runCatching { prefsRepository.watchHistory.first().firstOrNull()?.item }.getOrNull()
+            val currentTab = _activeHomeTab.value
+
+            val homeDeferred = async { tmdbRepository.loadHomeFeed(seed, refreshSeed = homeRefreshSeed) }
+            val tabDeferred = if (currentTab != HomeTab.ALL) {
+                async { tmdbRepository.loadHomeTabFeed(currentTab, refreshSeed = homeRefreshSeed, recentSeed = seed) }
+            } else null
+
+            when (val res = homeDeferred.await()) {
+                is ApiResult.Success -> {
+                    loadMoodBackdropsIfNeeded(res.data.trendingMovies + res.data.topRated + res.data.trendingTv)
+                    _homeState.value = HomeUiState.Success(res.data)
+                }
+                ApiResult.MissingToken -> _homeState.value = HomeUiState.MissingToken
+                is ApiResult.Error -> {
+                    if (_homeState.value !is HomeUiState.Success) {
+                        _homeState.value = HomeUiState.Error(res.message)
+                    }
+                }
+            }
+
+            if (tabDeferred != null) {
+                when (val tabRes = tabDeferred.await()) {
+                    is ApiResult.Success -> {
+                        tabFeedCache[currentTab] = tabRes.data
+                        if (_activeHomeTab.value == currentTab) {
+                            _activeTabFeed.value = tabRes.data
+                            _homeTabError.value = null
+                        }
+                    }
+                    ApiResult.MissingToken -> _homeState.value = HomeUiState.MissingToken
+                    is ApiResult.Error -> {
+                        if (_activeHomeTab.value == currentTab) {
+                            _homeTabError.value = tabRes.message
+                        }
+                    }
+                }
+            }
+
+            // Brief settle so the rubber-band spinner feels responsive and intentional
+            delay(180)
+            _isRefreshingHome.value = false
         }
     }
 
@@ -251,31 +379,71 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun selectHomeCategory(name: String, movieGenreId: Int, tvGenreId: Int) {
-        homeCategoryJob?.cancel()
-        _selectedHomeCategory.value = name
-        _isLoadingHomeCategory.value = true
-        _homeCategoryItems.value = emptyList()
-        homeCategoryJob = viewModelScope.launch {
-            when (val res = tmdbRepository.discoverByGenre(movieGenreId, tvGenreId)) {
-                is ApiResult.Success -> _homeCategoryItems.value = res.data
-                ApiResult.MissingToken -> _homeState.value = HomeUiState.MissingToken
-                is ApiResult.Error -> _homeCategoryItems.value = emptyList()
-            }
-            _isLoadingHomeCategory.value = false
+    fun selectHomeTab(tab: HomeTab) {
+        if (_activeHomeTab.value == tab && (tab == HomeTab.ALL || _activeTabFeed.value != null)) return
+        _activeHomeTab.value = tab
+        _homeTabError.value = null
+        if (tab == HomeTab.ALL) {
+            homeTabJob?.cancel()
+            _activeTabFeed.value = null
+            _isLoadingHomeTab.value = false
+            return
+        }
+        val cached = tabFeedCache[tab]
+        if (cached != null) {
+            homeTabJob?.cancel()
+            _activeTabFeed.value = cached
+            _isLoadingHomeTab.value = false
+            return
+        }
+        loadTabFeed(tab, forceReload = false)
+    }
+
+    fun retryActiveHomeTab() {
+        val tab = _activeHomeTab.value
+        if (tab == HomeTab.ALL) {
+            loadHome()
+        } else {
+            loadTabFeed(tab, forceReload = true)
         }
     }
 
-    fun clearHomeCategory() {
-        homeCategoryJob?.cancel()
-        _selectedHomeCategory.value = null
-        _homeCategoryItems.value = emptyList()
-        _isLoadingHomeCategory.value = false
+    private fun loadTabFeed(tab: HomeTab, forceReload: Boolean) {
+        homeTabJob?.cancel()
+        if (!forceReload) {
+            _activeTabFeed.value = null
+        }
+        _isLoadingHomeTab.value = true
+        _homeTabError.value = null
+        homeTabJob = viewModelScope.launch {
+            val seed = runCatching { prefsRepository.watchHistory.first().firstOrNull()?.item }.getOrNull()
+            when (val res = tmdbRepository.loadHomeTabFeed(tab, refreshSeed = homeRefreshSeed, recentSeed = seed)) {
+                is ApiResult.Success -> {
+                    tabFeedCache[tab] = res.data
+                    if (_activeHomeTab.value == tab) {
+                        _activeTabFeed.value = res.data
+                        _homeTabError.value = null
+                    }
+                }
+                ApiResult.MissingToken -> _homeState.value = HomeUiState.MissingToken
+                is ApiResult.Error -> {
+                    if (_activeHomeTab.value == tab) {
+                        _activeTabFeed.value = null
+                        _homeTabError.value = res.message
+                    }
+                }
+            }
+            if (_activeHomeTab.value == tab) {
+                _isLoadingHomeTab.value = false
+            }
+        }
     }
 
     fun onSearchQueryChange(newQuery: String) {
         _searchQuery.value = newQuery
         searchJob?.cancel()
+        loadMoreSearchJob?.cancel()
+        searchPaginationContext = null
         if (newQuery.trim().isEmpty()) {
             _searchState.value = SearchUiState.Idle
             return
@@ -288,6 +456,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun submitSearch(query: String) {
         searchJob?.cancel()
+        loadMoreSearchJob?.cancel()
+        searchPaginationContext = null
         if (query.trim().isEmpty()) {
             _searchState.value = SearchUiState.Idle
             return
@@ -301,17 +471,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _searchState.value = SearchUiState.Loading
         when (val result = tmdbRepository.searchMultiSmart(query)) {
             is ApiResult.Success -> {
+                val data = result.data
+                searchPaginationContext = data.paginationContext
                 _searchState.value = SearchUiState.Success(
-                    results = result.data.items,
-                    usedFuzzyFallback = result.data.usedFuzzyFallback,
+                    results = data.items,
+                    usedFuzzyFallback = data.usedFuzzyFallback,
+                    usedSmartDiscovery = data.usedSmartDiscovery,
+                    smartLabel = data.smartLabel,
+                    isEmptyWithSuggestions = data.isEmptyWithSuggestions,
                     searchedQuery = query.trim(),
+                    currentPage = data.currentPage,
+                    hasMorePages = data.hasMorePages,
+                    isLoadingMore = false,
                 )
-                if (saveHistory && result.data.items.isNotEmpty()) {
+                if (saveHistory && data.items.isNotEmpty() && !data.isEmptyWithSuggestions) {
                     prefsRepository.addRecentSearch(query)
                 }
             }
-            ApiResult.MissingToken -> _searchState.value = SearchUiState.MissingToken
-            is ApiResult.Error -> _searchState.value = SearchUiState.Error(result.message)
+            ApiResult.MissingToken -> {
+                searchPaginationContext = null
+                _searchState.value = SearchUiState.MissingToken
+            }
+            is ApiResult.Error -> {
+                searchPaginationContext = null
+                _searchState.value = SearchUiState.Error(result.message)
+            }
+        }
+    }
+
+    fun loadMoreSearchResults() {
+        val current = _searchState.value as? SearchUiState.Success ?: return
+        val context = searchPaginationContext ?: return
+        if (!current.hasMorePages || current.isLoadingMore || loadMoreSearchJob?.isActive == true) return
+
+        loadMoreSearchJob = viewModelScope.launch {
+            _searchState.value = current.copy(isLoadingMore = true)
+            val nextPage = current.currentPage + 1
+            when (val result = tmdbRepository.loadMoreSearch(context, nextPage)) {
+                is ApiResult.Success -> {
+                    val latest = _searchState.value as? SearchUiState.Success ?: return@launch
+                    if (latest.searchedQuery != current.searchedQuery) return@launch
+                    val existingKeys = latest.results.mapTo(HashSet(latest.results.size)) { it.uniqueKey }
+                    val freshItems = result.data.items.filter { existingKeys.add(it.uniqueKey) }
+                    _searchState.value = latest.copy(
+                        results = latest.results + freshItems,
+                        currentPage = result.data.page,
+                        hasMorePages = result.data.hasMorePages && freshItems.isNotEmpty(),
+                        isLoadingMore = false,
+                    )
+                }
+                ApiResult.MissingToken -> {
+                    val latest = _searchState.value as? SearchUiState.Success ?: return@launch
+                    if (latest.searchedQuery != current.searchedQuery) return@launch
+                    _searchState.value = latest.copy(isLoadingMore = false, hasMorePages = false)
+                }
+                is ApiResult.Error -> {
+                    val latest = _searchState.value as? SearchUiState.Success ?: return@launch
+                    if (latest.searchedQuery != current.searchedQuery) return@launch
+                    _searchState.value = latest.copy(isLoadingMore = false)
+                }
+            }
         }
     }
 
@@ -323,6 +542,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun searchByMood(name: String, movieGenreId: Int, tvGenreId: Int) {
         searchJob?.cancel()
+        loadMoreSearchJob?.cancel()
+        searchPaginationContext = null
         _searchQuery.value = name
         searchJob = viewModelScope.launch {
             _searchState.value = SearchUiState.Loading
@@ -339,14 +560,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val merged = LinkedHashMap<String, MediaItem>()
             (genreRes as? ApiResult.Success)?.data.orEmpty().forEach { merged.putIfAbsent(it.uniqueKey, it) }
-            (textRes as? ApiResult.Success)?.data?.items.orEmpty().forEach { merged.putIfAbsent(it.uniqueKey, it) }
+            val smartData = (textRes as? ApiResult.Success)?.data
+            if (smartData != null && !smartData.isEmptyWithSuggestions) {
+                smartData.items.forEach { merged.putIfAbsent(it.uniqueKey, it) }
+            }
+
+            val moodIntent = SearchIntent(
+                rawQuery = name,
+                normalizedQuery = name.lowercase(),
+                cleanedQuery = "",
+                mediaTypeFilter = null,
+                movieGenreIds = listOf(movieGenreId),
+                tvGenreIds = listOf(tvGenreId),
+                genreLabels = listOf(name),
+                languageCode = null,
+                languageLabel = null,
+                year = null,
+            )
 
             _searchState.value = if (merged.isNotEmpty()) {
                 prefsRepository.addRecentSearch(name)
+                searchPaginationContext = TmdbRepository.SearchPaginationContext(
+                    mode = TmdbRepository.SearchSourceMode.DISCOVER_INTENT,
+                    rawQuery = name,
+                    intent = moodIntent,
+                    totalPages = 10,
+                )
                 SearchUiState.Success(
                     results = merged.values.toList(),
                     usedFuzzyFallback = false,
+                    usedSmartDiscovery = true,
+                    smartLabel = name,
+                    isEmptyWithSuggestions = false,
                     searchedQuery = name,
+                    currentPage = 1,
+                    hasMorePages = true,
+                    isLoadingMore = false,
+                )
+            } else if (smartData != null && smartData.items.isNotEmpty()) {
+                searchPaginationContext = smartData.paginationContext
+                SearchUiState.Success(
+                    results = smartData.items,
+                    usedFuzzyFallback = smartData.usedFuzzyFallback,
+                    usedSmartDiscovery = smartData.usedSmartDiscovery,
+                    smartLabel = smartData.smartLabel,
+                    isEmptyWithSuggestions = smartData.isEmptyWithSuggestions,
+                    searchedQuery = name,
+                    currentPage = smartData.currentPage,
+                    hasMorePages = smartData.hasMorePages,
+                    isLoadingMore = false,
                 )
             } else if (genreRes is ApiResult.Error) {
                 SearchUiState.Error(genreRes.message)
@@ -380,20 +642,96 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setThemeMode(mode: String) {
+        viewModelScope.launch {
+            prefsRepository.setThemeMode(mode)
+        }
+    }
+
+    fun toggleTvFavorite(channelId: String) {
+        viewModelScope.launch {
+            prefsRepository.toggleTvFavorite(channelId)
+        }
+    }
+
+    fun setTvAutoSwitch(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setTvAutoSwitch(enabled)
+        }
+    }
+
+    fun loadTvChannels(forceRefresh: Boolean = false) {
+        if (!forceRefresh && _tvUiState.value is TvUiState.Success) return
+        if (!forceRefresh && tvChannelsJob?.isActive == true) return
+        tvChannelsJob?.cancel()
+        tvChannelsJob = viewModelScope.launch {
+            _tvUiState.value = TvUiState.Loading
+            try {
+                val channels = iptvRepository.loadChannels(forceRefresh = forceRefresh)
+                _tvUiState.value = TvUiState.Success(channels)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _tvUiState.value = TvUiState.Error(
+                    e.localizedMessage ?: "Please check your internet connection and try again."
+                )
+            }
+        }
+    }
+
     fun setDefaultSource(sourceId: String) {
         viewModelScope.launch {
             prefsRepository.savePreferredSource(sourceId)
         }
     }
 
+    fun setPreferredAudioLang(lang: String) {
+        viewModelScope.launch {
+            prefsRepository.setPreferredAudioLang(lang)
+        }
+    }
+
+    fun setPreferredSubtitleLang(lang: String) {
+        viewModelScope.launch {
+            prefsRepository.setPreferredSubtitleLang(lang)
+        }
+    }
+
     fun openDetail(item: MediaItem) {
+        val top = _overlayStack.value.lastOrNull()
+        if (top is AppOverlay.Detail && top.item.uniqueKey == item.uniqueKey) return
         _overlayStack.value = _overlayStack.value + AppOverlay.Detail(item)
         loadDetailFor(item)
     }
 
     fun openSectionList(title: String, items: List<MediaItem>) {
-        if (items.isNotEmpty()) {
-            _overlayStack.value = _overlayStack.value + AppOverlay.SectionList(title, items)
+        if (items.isEmpty()) return
+        val top = _overlayStack.value.lastOrNull()
+        if (top is AppOverlay.SectionList && top.title == title) return
+        _overlayStack.value = _overlayStack.value + AppOverlay.SectionList(title, items)
+    }
+
+    fun openPerson(member: CastMember) {
+        val top = _overlayStack.value.lastOrNull()
+        if (top is AppOverlay.Person && top.member.id == member.id) return
+        _overlayStack.value = _overlayStack.value + AppOverlay.Person(member)
+        loadPersonFor(member)
+    }
+
+    fun retryCurrentPerson() {
+        val current = _overlayStack.value.lastOrNull() as? AppOverlay.Person ?: return
+        loadPersonFor(current.member)
+    }
+
+    private fun loadPersonFor(member: CastMember) {
+        personJob?.cancel()
+        _personState.value = PersonUiState.Loading
+        personJob = viewModelScope.launch {
+            when (val res = tmdbRepository.getPersonDetail(member.id)) {
+                ApiResult.MissingToken -> _personState.value = PersonUiState.MissingToken
+                is ApiResult.Error -> _personState.value = PersonUiState.Error(res.message)
+                is ApiResult.Success -> _personState.value = PersonUiState.Success(res.data)
+            }
         }
     }
 
@@ -469,8 +807,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         imdbId: String? = null,
         totalEpisodesInSeason: Int = 1,
     ) {
+        val top = _overlayStack.value.lastOrNull()
+        if (top is AppOverlay.Player &&
+            top.args.item.uniqueKey == item.uniqueKey &&
+            top.args.season == season &&
+            top.args.episode == episode
+        ) return
+
         viewModelScope.launch {
-            val sourceId = prefsRepository.preferredSourceId.first()
+            val sourceId = runCatching { prefsRepository.preferredSourceId.first() }
+                .getOrDefault(AUTO_SOURCE_ID)
             val args = PlayerLaunchArgs(
                 item = item,
                 season = season,
@@ -482,16 +828,73 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _overlayStack.value = _overlayStack.value + AppOverlay.Player(args)
             prefsRepository.recordWatchHistory(item, season, episode, sourceId)
 
-            // Resolve IMDb ID / episode count in background for quick-launch players
-            if (imdbId.isNullOrBlank() || (!item.isMovie && totalEpisodesInSeason <= 1)) {
+            // Seed TV seasons/episodes instantly from already-loaded Detail screen if matching
+            if (!item.isMovie) {
+                val cachedDetail = _detailState.value as? DetailUiState.Success
+                if (cachedDetail?.detail?.item?.id == item.id) {
+                    _playerSeasons.value = cachedDetail.detail.seasons
+                    _playerSelectedSeason.value = season
+                    if (cachedDetail.selectedSeason == season && cachedDetail.episodes.isNotEmpty()) {
+                        _playerEpisodes.value = cachedDetail.episodes
+                        _isLoadingPlayerEpisodes.value = false
+                    } else {
+                        _playerEpisodes.value = emptyList()
+                        loadPlayerSeasonEpisodes(item.id, season)
+                    }
+                } else {
+                    _playerSeasons.value = emptyList()
+                    _playerSelectedSeason.value = season
+                    _playerEpisodes.value = emptyList()
+                    _isLoadingPlayerEpisodes.value = true
+                }
+            } else {
+                playerEpisodesJob?.cancel()
+                _playerSeasons.value = emptyList()
+                _playerEpisodes.value = emptyList()
+                _isLoadingPlayerEpisodes.value = false
+            }
+
+            // Resolve IMDb ID / seasons / episodes in background for any player launch
+            if (imdbId.isNullOrBlank() || (!item.isMovie && _playerSeasons.value.isEmpty())) {
                 enrichActivePlayerArgs(item, season)
+            }
+        }
+    }
+
+    fun selectPlayerSeason(seasonNumber: Int) {
+        val top = _overlayStack.value.lastOrNull() as? AppOverlay.Player ?: return
+        if (top.args.item.isMovie) return
+        if (_playerSelectedSeason.value == seasonNumber && _playerEpisodes.value.isNotEmpty()) return
+        _playerSelectedSeason.value = seasonNumber
+        _playerEpisodes.value = emptyList()
+        loadPlayerSeasonEpisodes(top.args.item.id, seasonNumber)
+    }
+
+    private fun loadPlayerSeasonEpisodes(tvId: Int, seasonNumber: Int) {
+        playerEpisodesJob?.cancel()
+        _isLoadingPlayerEpisodes.value = true
+        playerEpisodesJob = viewModelScope.launch {
+            val res = tmdbRepository.getSeasonEpisodes(tvId, seasonNumber)
+            val top = _overlayStack.value.lastOrNull() as? AppOverlay.Player ?: return@launch
+            if (top.args.item.id != tvId || _playerSelectedSeason.value != seasonNumber) return@launch
+            val loaded = (res as? ApiResult.Success)?.data.orEmpty()
+            _playerEpisodes.value = loaded
+            _isLoadingPlayerEpisodes.value = false
+            if (loaded.isNotEmpty() && top.args.season == seasonNumber) {
+                val stack = _overlayStack.value
+                _overlayStack.value = stack.dropLast(1) + AppOverlay.Player(
+                    top.args.copy(totalEpisodesInSeason = maxOf(top.args.totalEpisodesInSeason, loaded.size))
+                )
             }
         }
     }
 
     private suspend fun enrichActivePlayerArgs(item: MediaItem, season: Int) {
         val detail = (tmdbRepository.getMediaDetail(item.mediaType, item.id) as? ApiResult.Success)?.data
-            ?: return
+            ?: run {
+                if (!item.isMovie) _isLoadingPlayerEpisodes.value = false
+                return
+            }
         val seasonCount = if (!item.isMovie) {
             detail.seasons.find { it.seasonNumber == season }?.episodeCount ?: 1
         } else {
@@ -506,6 +909,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             totalEpisodesInSeason = maxOf(top.args.totalEpisodesInSeason, seasonCount),
         )
         _overlayStack.value = stack.dropLast(1) + AppOverlay.Player(updatedArgs)
+
+        if (!item.isMovie) {
+            _playerSeasons.value = detail.seasons
+            val targetSeason = detail.seasons.find { it.seasonNumber == season }?.seasonNumber
+                ?: detail.seasons.firstOrNull()?.seasonNumber
+                ?: season
+            _playerSelectedSeason.value = targetSeason
+            if (_playerEpisodes.value.isEmpty()) {
+                loadPlayerSeasonEpisodes(item.id, targetSeason)
+            }
+        }
     }
 
     fun onPlayerSourceChanged(sourceId: String) {
@@ -546,13 +960,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val newStack = stack.dropLast(1)
             _overlayStack.value = newStack
 
-            // Restore detail state if returning to a Detail screen behind Player
-            if (popped is AppOverlay.Detail || popped is AppOverlay.Player) {
+            // Restore detail or person state when popping nested overlays
+            if (popped is AppOverlay.Detail || popped is AppOverlay.Player || popped is AppOverlay.Person) {
                 val nextTop = newStack.lastOrNull()
                 if (nextTop is AppOverlay.Detail) {
                     val currentDetail = (_detailState.value as? DetailUiState.Success)?.detail?.item
                     if (currentDetail?.uniqueKey != nextTop.item.uniqueKey) {
                         loadDetailFor(nextTop.item)
+                    }
+                } else if (nextTop is AppOverlay.Person) {
+                    val currentPerson = (_personState.value as? PersonUiState.Success)?.detail
+                    if (currentPerson?.id != nextTop.member.id) {
+                        loadPersonFor(nextTop.member)
                     }
                 }
             }

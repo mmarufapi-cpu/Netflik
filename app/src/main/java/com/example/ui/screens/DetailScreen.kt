@@ -2,6 +2,12 @@ package com.example.ui.screens
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -107,6 +113,7 @@ fun DetailScreen(
     onSeasonSelected: (Int) -> Unit,
     onPlayClick: (MediaItem, Int, Int, String?, Int) -> Unit,
     onRecommendationClick: (MediaItem) -> Unit,
+    onCastClick: (CastMember) -> Unit = {},
     onOpenTokenDialog: () -> Unit,
     onSaveToken: (String) -> Unit,
     isSavingToken: Boolean = false,
@@ -116,15 +123,25 @@ fun DetailScreen(
     BackHandler(onBack = onBack)
     val context = LocalContext.current
 
-    when (uiState) {
+    AnimatedContent(
+        targetState = uiState,
+        contentKey = { it::class },
+        transitionSpec = {
+            fadeIn(tween(260, easing = FastOutSlowInEasing)) togetherWith
+                fadeOut(tween(180))
+        },
+        label = "detail_state_transition",
+        modifier = modifier.fillMaxSize(),
+    ) { state ->
+    when (state) {
         DetailUiState.Loading -> {
-            Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 DetailSkeletonView()
                 DetailTopBar(onBack = onBack, onShare = null)
             }
         }
         DetailUiState.MissingToken -> {
-            Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 TokenMissingState(
                     onRetry = onRetry,
                     onOpenTokenDialog = onOpenTokenDialog,
@@ -136,30 +153,32 @@ fun DetailScreen(
             }
         }
         is DetailUiState.Error -> {
-            Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                ErrorStateView(message = uiState.message, onRetry = onRetry)
+            Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                ErrorStateView(message = state.message, onRetry = onRetry)
                 DetailTopBar(onBack = onBack, onShare = null)
             }
         }
         is DetailUiState.Success -> {
-            val detail = uiState.detail
+            val detail = state.detail
             val item = detail.item
-            val episodeCount = uiState.episodes.size.coerceAtLeast(
-                detail.seasons.find { it.seasonNumber == uiState.selectedSeason }?.episodeCount ?: 1
+            val episodeCount = state.episodes.size.coerceAtLeast(
+                detail.seasons.find { it.seasonNumber == state.selectedSeason }?.episodeCount ?: 1
             )
             var seasonMenuExpanded by remember { mutableStateOf(false) }
 
             val shareAction: () -> Unit = {
-                val shareText = "${item.title}${if (item.year.isNotEmpty()) " (${item.year})" else ""} — Watch on Netflik"
-                val intent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, shareText)
+                runCatching {
+                    val shareText = "${item.title}${if (item.year.isNotEmpty()) " (${item.year})" else ""} — Watch on Netflik"
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, shareText)
+                    }
+                    context.startActivity(Intent.createChooser(intent, "Share ${item.title}"))
                 }
-                context.startActivity(Intent.createChooser(intent, "Share ${item.title}"))
             }
 
             LazyColumn(
-                modifier = modifier
+                modifier = Modifier
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background)
                     .navigationBarsPadding(),
@@ -172,9 +191,15 @@ fun DetailScreen(
                             .height(410.dp),
                     ) {
                         SubcomposeAsyncImage(
-                            model = item.backdropUrl ?: fallbackItem.backdropUrl,
+                            model = item.backdropUrl ?: fallbackItem.backdropUrl ?: item.posterUrl,
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
+                            loading = {
+                                Box(modifier = Modifier.fillMaxSize().shimmerEffect())
+                            },
+                            error = {
+                                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh))
+                            },
                             modifier = Modifier.fillMaxSize(),
                         )
                         Box(
@@ -276,10 +301,10 @@ fun DetailScreen(
                         ) {
                             Button(
                                 onClick = {
-                                    val firstEp = if (item.isMovie) 1 else (uiState.episodes.firstOrNull()?.episodeNumber ?: 1)
+                                    val firstEp = if (item.isMovie) 1 else (state.episodes.firstOrNull()?.episodeNumber ?: 1)
                                     onPlayClick(
                                         item,
-                                        if (item.isMovie) 1 else uiState.selectedSeason,
+                                        if (item.isMovie) 1 else state.selectedSeason,
                                         firstEp,
                                         detail.imdbId,
                                         episodeCount,
@@ -384,7 +409,11 @@ fun DetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             itemsIndexed(detail.cast, key = { _, c -> "cast_${c.id}" }) { idx, member ->
-                                CastAvatarCard(member = member, colorIndex = idx)
+                                CastAvatarCard(
+                                    member = member,
+                                    colorIndex = idx,
+                                    onClick = { onCastClick(member) },
+                                )
                             }
                         }
                         Spacer(modifier = Modifier.height(24.dp))
@@ -392,7 +421,7 @@ fun DetailScreen(
                 }
 
                 // 3-column You May Also Like grid
-                if (uiState.recommendations.isNotEmpty()) {
+                if (state.recommendations.isNotEmpty()) {
                     item(key = "detail_recs") {
                         Text(
                             text = stringResource(R.string.section_more_like_this),
@@ -405,7 +434,7 @@ fun DetailScreen(
                             modifier = Modifier.padding(horizontal = 20.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            uiState.recommendations.take(6).chunked(3).forEach { rowItems ->
+                            state.recommendations.take(6).chunked(3).forEach { rowItems ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -424,6 +453,16 @@ fun DetailScreen(
                                                 model = rec.backdropUrl ?: rec.posterUrl,
                                                 contentDescription = rec.title,
                                                 contentScale = ContentScale.Crop,
+                                                loading = {
+                                                    Box(modifier = Modifier.fillMaxSize().shimmerEffect())
+                                                },
+                                                error = {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                                    )
+                                                },
                                                 modifier = Modifier.fillMaxSize(),
                                             )
                                         }
@@ -468,7 +507,7 @@ fun DetailScreen(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Text(
-                                            text = "Season ${uiState.selectedSeason}",
+                                            text = "Season ${state.selectedSeason}",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurface,
                                         )
@@ -490,7 +529,7 @@ fun DetailScreen(
                                             text = {
                                                 Text(
                                                     text = "Season ${season.seasonNumber} (${season.episodeCount})",
-                                                    color = if (season.seasonNumber == uiState.selectedSeason) {
+                                                    color = if (season.seasonNumber == state.selectedSeason) {
                                                         MaterialTheme.colorScheme.primary
                                                     } else {
                                                         MaterialTheme.colorScheme.onSurface
@@ -509,7 +548,7 @@ fun DetailScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                     }
 
-                    if (uiState.isLoadingEpisodes) {
+                    if (state.isLoadingEpisodes) {
                         items(4, key = { "ep_skel_$it" }) {
                             Row(
                                 modifier = Modifier
@@ -547,7 +586,7 @@ fun DetailScreen(
                             }
                         }
                     } else {
-                        items(uiState.episodes, key = { "ep_${it.seasonNumber}_${it.episodeNumber}" }) { ep ->
+                        items(state.episodes, key = { "ep_${it.seasonNumber}_${it.episodeNumber}" }) { ep ->
                             EpisodeRowItem(
                                 episode = ep,
                                 onClick = {
@@ -565,6 +604,7 @@ fun DetailScreen(
                 }
             }
         }
+    }
     }
 }
 
@@ -617,10 +657,16 @@ private fun DetailTopBar(
 private fun CastAvatarCard(
     member: CastMember,
     colorIndex: Int,
+    onClick: () -> Unit,
 ) {
     val (bg, fg) = avatarPalette[colorIndex % avatarPalette.size]
     Column(
-        modifier = Modifier.width(84.dp),
+        modifier = Modifier
+            .width(84.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp)
+            .testTag("cast_card_${member.id}"),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(

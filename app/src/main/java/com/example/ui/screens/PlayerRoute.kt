@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -13,7 +14,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -30,8 +30,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,40 +38,42 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.List
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -84,6 +84,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -92,13 +93,18 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.R
+import com.example.data.EpisodeItem
 import com.example.data.MediaItem
+import com.example.data.SeasonSummary
 import com.example.player.EmbedPlayerScreen
-import com.example.player.PlayerSource
+import com.example.player.PlayerTracksSnapshot
+import com.example.player.StreamHealthTracker
+import com.example.player.StreamProbeState
 import com.example.player.StreamSources
 import com.example.ui.components.NetflikWordmark
 import com.example.ui.theme.NetflikGold
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 const val AUTO_SOURCE_ID = "auto"
 
@@ -111,11 +117,19 @@ data class PlayerLaunchArgs(
     val initialSourceId: String = AUTO_SOURCE_ID,
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerRoute(
     args: PlayerLaunchArgs,
     isSaved: Boolean,
+    preferredAudioLang: String = "original",
+    preferredSubtitleLang: String = "off",
+    seasons: List<SeasonSummary> = emptyList(),
+    selectedSeason: Int = args.season,
+    episodes: List<EpisodeItem> = emptyList(),
+    isLoadingEpisodes: Boolean = false,
+    onSelectSeason: (Int) -> Unit = {},
+    onSelectPreferredAudio: (String) -> Unit = {},
+    onSelectPreferredSubtitle: (String) -> Unit = {},
     onBack: () -> Unit,
     onToggleSave: (MediaItem) -> Unit,
     onSourceChanged: (String) -> Unit,
@@ -143,40 +157,88 @@ fun PlayerRoute(
         )
     }
 
-    var autoSourceIndex by remember(args.item.uniqueKey, args.season, args.episode) {
-        mutableIntStateOf(0)
+    var currentSeason by remember(args.item.uniqueKey, args.season) {
+        mutableIntStateOf(args.season)
     }
-    var reloadKey by remember { mutableIntStateOf(0) }
-    var seekCounter by remember { mutableIntStateOf(0) }
-    var seekDelta by remember { mutableIntStateOf(0) }
-    var autoSwitchNotice by remember { mutableStateOf<String?>(null) }
-
     var currentEpisode by remember(args.item.uniqueKey, args.season, args.episode) {
         mutableIntStateOf(args.episode)
     }
+    var currentTotalEpisodes by remember(args.item.uniqueKey, args.season, args.totalEpisodesInSeason) {
+        mutableIntStateOf(maxOf(args.totalEpisodesInSeason, args.episode))
+    }
+
+    LaunchedEffect(episodes, selectedSeason, currentSeason) {
+        if (selectedSeason == currentSeason && episodes.isNotEmpty()) {
+            currentTotalEpisodes = maxOf(currentTotalEpisodes, episodes.size)
+        }
+    }
+
+    var autoRankingEpoch by remember(args.item.uniqueKey, currentSeason, currentEpisode) {
+        mutableIntStateOf(0)
+    }
+    val autoOrder = remember(usableSources, autoRankingEpoch) {
+        StreamHealthTracker.rankSources(usableSources)
+    }
+
+    var autoSourceIndex by remember(args.item.uniqueKey, currentSeason, currentEpisode) {
+        mutableIntStateOf(0)
+    }
+    var triedSourceIds by remember(args.item.uniqueKey, currentSeason, currentEpisode) {
+        mutableStateOf<Set<String>>(emptySet())
+    }
+    var allAutoFailed by remember(args.item.uniqueKey, currentSeason, currentEpisode) {
+        mutableStateOf(false)
+    }
+
+    var reloadKey by remember { mutableIntStateOf(0) }
+    var playPauseSignal by remember { mutableIntStateOf(0) }
+    var probeSignal by remember { mutableIntStateOf(0) }
+    var scanTracksSignal by remember { mutableIntStateOf(0) }
+    var selectAudioSignal by remember { mutableStateOf(0 to "") }
+    var selectSubtitleSignal by remember { mutableStateOf(0 to "") }
+    var playbackSpeedSignal by remember { mutableStateOf(0 to 1.0f) }
+    var tracksSnapshot by remember { mutableStateOf(PlayerTracksSnapshot()) }
+    var selectedSpeed by remember { mutableFloatStateOf(1.0f) }
+
+    var autoSwitchNotice by remember { mutableStateOf<String?>(null) }
     var loadProgress by remember { mutableIntStateOf(0) }
     var isPageReady by remember { mutableStateOf(false) }
+    var isStreamConfirmedWorking by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(false) }
+    var emptyProbeCount by remember { mutableIntStateOf(0) }
+    var manualDeadError by remember { mutableStateOf(false) }
     var showSlowHint by remember { mutableStateOf(false) }
+
     var showSourceSheet by remember { mutableStateOf(false) }
+    var showAudioSheet by remember { mutableStateOf(false) }
+    var showEpisodesSheet by remember { mutableStateOf(false) }
     var isLandscapeFullscreen by remember { mutableStateOf(false) }
     var overlayControlsVisible by remember { mutableStateOf(true) }
     var controlsToggleTick by remember { mutableIntStateOf(0) }
+    var attemptStartMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
 
     var customView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
 
     val inFullscreenMode = isDeviceLandscape || isLandscapeFullscreen || customView != null
     val isAutoMode = selectedMode == AUTO_SOURCE_ID
+    val anySheetOpen = showSourceSheet || showAudioSheet || showEpisodesSheet
 
-    val activeSource = remember(selectedMode, autoSourceIndex, usableSources) {
+    val activeSource = remember(selectedMode, autoSourceIndex, autoOrder, usableSources) {
         if (isAutoMode) {
-            usableSources.getOrElse(autoSourceIndex.coerceIn(0, usableSources.lastIndex)) {
+            autoOrder.getOrElse(autoSourceIndex.coerceIn(0, autoOrder.lastIndex)) {
                 usableSources.first()
             }
         } else {
             StreamSources.sources.find { it.id == selectedMode } ?: usableSources.first()
         }
     }
+
+    val autoIndexedLabel = stringResource(
+        R.string.stream_auto_label_indexed,
+        streamNumber(activeSource.label),
+    )
+    val streamDisplayText = if (isAutoMode) autoIndexedLabel else activeSource.label
 
     fun dismissCustomViewIfAny() {
         if (customView != null) {
@@ -186,45 +248,87 @@ fun PlayerRoute(
         }
     }
 
-    fun triggerSeek(deltaSeconds: Int) {
-        seekDelta = deltaSeconds
-        seekCounter += 1
+    fun resetAttemptState() {
+        loadProgress = 0
+        isPageReady = false
+        isStreamConfirmedWorking = false
+        isPlaying = false
+        emptyProbeCount = 0
+        manualDeadError = false
+        showSlowHint = false
+        tracksSnapshot = PlayerTracksSnapshot()
+        attemptStartMs = SystemClock.elapsedRealtime()
+        overlayControlsVisible = true
         controlsToggleTick += 1
     }
 
+    fun selectEpisodeAndPlay(seasonNum: Int, episodeNum: Int, totalInSeason: Int) {
+        if (seasonNum == currentSeason && episodeNum == currentEpisode) return
+        dismissCustomViewIfAny()
+        currentSeason = seasonNum
+        currentEpisode = episodeNum
+        currentTotalEpisodes = maxOf(totalInSeason, episodeNum)
+        autoSourceIndex = 0
+        triedSourceIds = emptySet()
+        allAutoFailed = false
+        resetAttemptState()
+        onEpisodeChanged(seasonNum, episodeNum, selectedMode)
+    }
+
     fun advanceAutoSource(reason: String? = null) {
-        if (!isAutoMode || usableSources.size <= 1) return
-        val nextIndex = autoSourceIndex + 1
-        if (nextIndex < usableSources.size) {
+        if (!isAutoMode || isStreamConfirmedWorking) return
+        StreamHealthTracker.recordFailure(activeSource.id)
+        val updatedTried = triedSourceIds + activeSource.id
+        triedSourceIds = updatedTried
+
+        val nextIndex = autoOrder.indexOfFirst { it.id !in updatedTried }
+        if (nextIndex >= 0) {
             dismissCustomViewIfAny()
             autoSourceIndex = nextIndex
-            loadProgress = 0
-            isPageReady = false
-            showSlowHint = false
-            val nextLabel = usableSources[nextIndex].label
+            allAutoFailed = false
+            resetAttemptState()
+            val nextNum = streamNumber(autoOrder[nextIndex].label)
             autoSwitchNotice = if (reason != null) {
-                "Switching to $nextLabel ($reason)"
+                context.getString(R.string.stream_switching_reason, nextNum, reason)
             } else {
-                "Switching to $nextLabel…"
+                context.getString(R.string.stream_switching_plain, nextNum)
             }
+        } else {
+            allAutoFailed = true
+            isPageReady = true
+            loadProgress = 100
+            showSlowHint = false
+            autoSwitchNotice = null
         }
     }
 
+    fun restartAutoMode() {
+        dismissCustomViewIfAny()
+        selectedMode = AUTO_SOURCE_ID
+        triedSourceIds = emptySet()
+        allAutoFailed = false
+        autoSourceIndex = 0
+        autoRankingEpoch += 1
+        resetAttemptState()
+        autoSwitchNotice = null
+        onSourceChanged(AUTO_SOURCE_ID)
+        showSourceSheet = false
+    }
+
     fun switchToMode(modeId: String) {
+        if (modeId == AUTO_SOURCE_ID) {
+            restartAutoMode()
+            return
+        }
         dismissCustomViewIfAny()
         selectedMode = modeId
-        if (modeId == AUTO_SOURCE_ID) {
-            autoSourceIndex = 0
-        }
-        loadProgress = 0
-        isPageReady = false
-        showSlowHint = false
+        allAutoFailed = false
+        resetAttemptState()
         autoSwitchNotice = null
         onSourceChanged(modeId)
         showSourceSheet = false
     }
 
-    // Auto-clear transient switch notice
     LaunchedEffect(autoSwitchNotice) {
         if (autoSwitchNotice != null) {
             delay(2800)
@@ -232,15 +336,15 @@ fun PlayerRoute(
         }
     }
 
-    // Auto-hide fullscreen overlay controls after 3.8s so the video stays clean
-    LaunchedEffect(inFullscreenMode, overlayControlsVisible, controlsToggleTick, showSourceSheet) {
-        if (inFullscreenMode && overlayControlsVisible && !showSourceSheet) {
-            delay(3800)
-            overlayControlsVisible = false
+    LaunchedEffect(inFullscreenMode, overlayControlsVisible, controlsToggleTick, anySheetOpen, isPlaying, isPageReady) {
+        if (overlayControlsVisible && !anySheetOpen && isPageReady && (isPlaying || inFullscreenMode)) {
+            delay(if (isPlaying) 3200L else 4500L)
+            if (!anySheetOpen) {
+                overlayControlsVisible = false
+            }
         }
     }
 
-    // Reset overlay visible when entering fullscreen
     LaunchedEffect(inFullscreenMode) {
         if (inFullscreenMode) {
             overlayControlsVisible = true
@@ -248,7 +352,7 @@ fun PlayerRoute(
         }
     }
 
-    val embedUrl = remember(activeSource.id, args.item.id, args.item.isMovie, args.season, currentEpisode, args.imdbId) {
+    val embedUrl = remember(activeSource.id, args.item.id, args.item.isMovie, currentSeason, currentEpisode, args.imdbId) {
         val targetId = when (activeSource.idType) {
             "imdb" -> args.imdbId
             "kinopoisk" -> null
@@ -259,20 +363,50 @@ fun PlayerRoute(
                 sourceId = activeSource.id,
                 isMovie = args.item.isMovie,
                 id = targetId,
-                season = args.season,
+                season = currentSeason,
                 episode = currentEpisode,
             )
         }
     }
 
-    // Show a gentle optional "Try next source" pill if stuck loading after 12s — NEVER jumps away on its own!
-    LaunchedEffect(embedUrl, reloadKey, isPageReady) {
+    // Smart Auto watchdog: detects hung/dead streams and switches automatically to the next best working server
+    LaunchedEffect(embedUrl, reloadKey, isPageReady, isStreamConfirmedWorking, isAutoMode, allAutoFailed) {
         showSlowHint = false
-        if (!isPageReady && embedUrl != null) {
-            delay(12000)
-            if (!isPageReady) {
-                showSlowHint = true
+        if (embedUrl == null || allAutoFailed || isStreamConfirmedWorking) return@LaunchedEffect
+
+        if (!isPageReady) {
+            delay(9500)
+            if (!isPageReady && !isStreamConfirmedWorking) {
+                if (isAutoMode) {
+                    advanceAutoSource("timed out")
+                } else {
+                    showSlowHint = true
+                }
             }
+        } else {
+            val probeDelays = listOf(800L, 1800L, 2600L, 3800L)
+            for (waitMs in probeDelays) {
+                delay(waitMs)
+                if (isStreamConfirmedWorking || allAutoFailed) return@LaunchedEffect
+                probeSignal += 1
+            }
+            delay(1800L)
+            if (!isStreamConfirmedWorking && !allAutoFailed) {
+                if (isAutoMode) {
+                    advanceAutoSource("no response")
+                } else {
+                    showSlowHint = true
+                }
+            }
+        }
+    }
+
+    // Keep unified Play/Pause icon in sync with underlying HTML5 video state
+    LaunchedEffect(embedUrl, isStreamConfirmedWorking, allAutoFailed) {
+        if (embedUrl == null || !isStreamConfirmedWorking || allAutoFailed) return@LaunchedEffect
+        while (true) {
+            delay(3500L)
+            probeSignal += 1
         }
     }
 
@@ -321,36 +455,56 @@ fun PlayerRoute(
         }
     }
 
-    val sourceDisplayText = if (isAutoMode) {
-        "Auto · ${activeSource.label}"
-    } else {
-        activeSource.label
-    }
+    val isBuffering = embedUrl != null && !allAutoFailed && !isPageReady && loadProgress < 98
 
-    val isBuffering = embedUrl != null && !isPageReady && loadProgress < 100
-
-    // Passive non-consuming tap observer: lets EVERY tap reach the WebView player while toggling our overlay controls!
-    val passiveTapToggleModifier = if (inFullscreenMode) {
-        Modifier.pointerInput(Unit) {
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                overlayControlsVisible = !overlayControlsVisible
-                controlsToggleTick += 1
+    // Passive non-consuming tap observer: ignores left-edge rewind taps (<22%),
+    // right-side CC/Settings taps (>72%), bottom seekbar (>78%), and own overlay buttons.
+    val passiveTapToggleModifier = Modifier.pointerInput(overlayControlsVisible, inFullscreenMode) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val startPos = down.position
+            val touchSlop = viewConfiguration.touchSlop
+            val w = size.width.toFloat()
+            val h = size.height.toFloat()
+            var moved = false
+            var released = false
+            while (!released) {
+                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (abs(change.position.x - startPos.x) > touchSlop ||
+                    abs(change.position.y - startPos.y) > touchSlop
+                ) {
+                    moved = true
+                }
+                if (!change.pressed) {
+                    released = true
+                }
+            }
+            if (released && !moved && w > 0f && h > 0f) {
+                val inLeftEdgeZone = startPos.x < w * 0.22f
+                val inRightMenuZone = startPos.x > w * 0.72f
+                val inBottomBarZone = startPos.y > h * 0.78f
+                val inOwnTopControls = inFullscreenMode && overlayControlsVisible &&
+                    startPos.y < 84.dp.toPx() &&
+                    startPos.x < 460.dp.toPx()
+                val inCenterPlayZone = overlayControlsVisible &&
+                    abs(startPos.x - w / 2f) < 40.dp.toPx() &&
+                    abs(startPos.y - h / 2f) < 40.dp.toPx()
+                if (!inLeftEdgeZone && !inRightMenuZone && !inBottomBarZone && !inOwnTopControls && !inCenterPlayZone) {
+                    overlayControlsVisible = !overlayControlsVisible
+                    controlsToggleTick += 1
+                }
             }
         }
-    } else {
-        Modifier
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF121212))
-            .then(passiveTapToggleModifier),
+            .background(Color(0xFF121212)),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Clean minimal top bar matching Strm.dc.html
-            androidx.compose.animation.AnimatedVisibility(visible = !inFullscreenMode) {
+            AnimatedVisibility(visible = !inFullscreenMode) {
                 Surface(
                     color = Color.Black,
                     modifier = Modifier.fillMaxWidth(),
@@ -374,11 +528,24 @@ fun PlayerRoute(
                         }
 
                         NetflikWordmark(heightDp = 22, onDarkSurface = true)
+
+                        Spacer(modifier = Modifier.weight(1f))
+
+                        IconButton(
+                            onClick = { isLandscapeFullscreen = true },
+                            modifier = Modifier.testTag("player_fullscreen_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Fullscreen,
+                                contentDescription = stringResource(R.string.action_enter_fullscreen),
+                                tint = Color.White,
+                            )
+                        }
                     }
                 }
             }
 
-            if (loadProgress in 1..99 && !inFullscreenMode) {
+            if (loadProgress in 1..99 && !inFullscreenMode && !allAutoFailed) {
                 LinearProgressIndicator(
                     progress = { loadProgress / 100f },
                     color = MaterialTheme.colorScheme.primary,
@@ -389,7 +556,6 @@ fun PlayerRoute(
                 )
             }
 
-            // Fixed 16:9 widescreen aspect ratio in portrait; full-screen in landscape/fullscreen
             Box(
                 modifier = Modifier
                     .then(
@@ -401,14 +567,22 @@ fun PlayerRoute(
                                 .aspectRatio(16f / 9f)
                         }
                     )
-                    .background(Color.Black),
+                    .background(Color.Black)
+                    .then(passiveTapToggleModifier),
                 contentAlignment = Alignment.Center,
             ) {
-                if (embedUrl != null) {
+                if (embedUrl != null && !allAutoFailed) {
                     EmbedPlayerScreen(
                         embedUrl = embedUrl,
                         reloadKey = reloadKey,
-                        seekSignal = seekCounter to seekDelta,
+                        playPauseSignal = playPauseSignal,
+                        probeSignal = probeSignal,
+                        scanTracksSignal = scanTracksSignal,
+                        selectAudioSignal = selectAudioSignal,
+                        selectSubtitleSignal = selectSubtitleSignal,
+                        playbackSpeedSignal = playbackSpeedSignal,
+                        preferredAudioLang = preferredAudioLang,
+                        preferredSubtitleLang = preferredSubtitleLang,
                         onAdBlocked = {},
                         onProgressChanged = { p ->
                             loadProgress = p
@@ -417,6 +591,55 @@ fun PlayerRoute(
                         onPageReady = {
                             isPageReady = true
                             showSlowHint = false
+                        },
+                        onPlaybackStateChanged = { playing ->
+                            isPlaying = playing
+                            if (!isStreamConfirmedWorking) {
+                                isStreamConfirmedWorking = true
+                                StreamHealthTracker.recordSuccess(
+                                    activeSource.id,
+                                    SystemClock.elapsedRealtime() - attemptStartMs,
+                                )
+                            }
+                        },
+                        onProbeResult = { state ->
+                            when (state) {
+                                StreamProbeState.PLAYING,
+                                StreamProbeState.PAUSED,
+                                StreamProbeState.READY,
+                                StreamProbeState.IFRAME_READY -> {
+                                    if (!isStreamConfirmedWorking) {
+                                        isStreamConfirmedWorking = true
+                                        manualDeadError = false
+                                        showSlowHint = false
+                                        StreamHealthTracker.recordSuccess(
+                                            activeSource.id,
+                                            SystemClock.elapsedRealtime() - attemptStartMs,
+                                        )
+                                    }
+                                    if (state == StreamProbeState.PLAYING) isPlaying = true
+                                    if (state == StreamProbeState.PAUSED) isPlaying = false
+                                }
+                                StreamProbeState.DEAD_ERROR -> {
+                                    if (isAutoMode && !isStreamConfirmedWorking) {
+                                        advanceAutoSource("unavailable")
+                                    } else if (!isAutoMode) {
+                                        manualDeadError = true
+                                        StreamHealthTracker.recordFailure(activeSource.id)
+                                    }
+                                }
+                                StreamProbeState.EMPTY -> {
+                                    emptyProbeCount += 1
+                                    if (isAutoMode && !isStreamConfirmedWorking && emptyProbeCount >= 2) {
+                                        advanceAutoSource("no video")
+                                    }
+                                }
+                                StreamProbeState.LOADING -> Unit
+                            }
+                        },
+                        onTracksScanned = { snapshot ->
+                            tracksSnapshot = snapshot
+                            selectedSpeed = snapshot.playbackRate
                         },
                         onShowCustomView = { viewToShow, callback ->
                             customView = viewToShow
@@ -429,12 +652,60 @@ fun PlayerRoute(
                             isLandscapeFullscreen = false
                         },
                         onLoadError = {
-                            // Only auto-switch on actual main-frame errors (never mid-watch timeouts)
-                            if (isAutoMode) {
+                            if (isAutoMode && !isStreamConfirmedWorking) {
                                 advanceAutoSource("unavailable")
+                            } else {
+                                manualDeadError = true
+                                StreamHealthTracker.recordFailure(activeSource.id)
                             }
                         },
                     )
+                } else if (allAutoFailed) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(24.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(34.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.stream_all_failed_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = stringResource(R.string.stream_all_failed_sub),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFB5B5B5),
+                            textAlign = TextAlign.Center,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = { restartAutoMode() },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = Color.White,
+                                ),
+                                modifier = Modifier.testTag("retry_auto_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text(stringResource(R.string.stream_retry_auto))
+                            }
+                            TextButton(onClick = { showSourceSheet = true }) {
+                                Text(stringResource(R.string.stream_choose_another), color = Color.White)
+                            }
+                        }
+                    }
                 } else {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -442,9 +713,10 @@ fun PlayerRoute(
                         modifier = Modifier.padding(24.dp),
                     ) {
                         Text(
-                            text = "${activeSource.label} is unavailable for this title.",
+                            text = stringResource(R.string.stream_unavailable, activeSource.label),
                             style = MaterialTheme.typography.titleMedium,
                             color = Color.White,
+                            textAlign = TextAlign.Center,
                         )
                         Text(
                             text = when (activeSource.idType) {
@@ -456,122 +728,135 @@ fun PlayerRoute(
                             color = Color(0xFFB5B5B5),
                         )
                         TextButton(onClick = { showSourceSheet = true }) {
-                            Text("Choose another source", color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                stringResource(R.string.stream_choose_another),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
                 }
 
-                // Sleek spinning arc shown ONLY while the stream is loading / stuck buffering
+                // Black transition cover + spinning arc while switching streams
                 androidx.compose.animation.AnimatedVisibility(
                     visible = isBuffering,
                     enter = fadeIn(),
                     exit = fadeOut(),
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = if (isPageReady) 0.55f else 0.94f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.68f),
+                            modifier = Modifier.size(64.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = Color.White.copy(alpha = 0.22f),
+                                    strokeWidth = 3.5.dp,
+                                    strokeCap = StrokeCap.Round,
+                                    modifier = Modifier.size(34.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Unified Netflik Play / Pause button kept identical across ALL streams
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = overlayControlsVisible && !isBuffering && !allAutoFailed && embedUrl != null && !manualDeadError,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.zIndex(8f),
+                ) {
                     Surface(
+                        onClick = {
+                            playPauseSignal += 1
+                            isPlaying = !isPlaying
+                            controlsToggleTick += 1
+                        },
                         shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.56f),
-                        modifier = Modifier.size(62.dp),
+                        color = Color.Black.copy(alpha = 0.64f),
+                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.30f)),
+                        modifier = Modifier
+                            .size(60.dp)
+                            .testTag("player_play_pause_button"),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = Color.White.copy(alpha = 0.22f),
-                                strokeWidth = 3.5.dp,
-                                strokeCap = StrokeCap.Round,
-                                modifier = Modifier.size(34.dp),
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = stringResource(R.string.action_play_pause),
+                                tint = Color.White,
+                                modifier = Modifier.size(32.dp),
                             )
                         }
                     }
                 }
 
-                // Subtle notice when Auto switches on error OR optional slow-load button (never interrupts playback)
+                // Auto switch notice / manual dead / slow stream pill
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = autoSwitchNotice != null || showSlowHint,
+                    visible = autoSwitchNotice != null || showSlowHint || manualDeadError,
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 12.dp),
+                        .padding(bottom = 12.dp)
+                        .zIndex(9f),
                 ) {
-                    if (autoSwitchNotice != null) {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = Color.Black.copy(alpha = 0.78f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                        ) {
-                            Text(
-                                text = autoSwitchNotice.orEmpty(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                            )
+                    when {
+                        autoSwitchNotice != null -> {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = Color.Black.copy(alpha = 0.80f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
+                            ) {
+                                Text(
+                                    text = autoSwitchNotice.orEmpty(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                )
+                            }
                         }
-                    } else if (showSlowHint) {
-                        Surface(
-                            onClick = { showSourceSheet = true },
-                            shape = RoundedCornerShape(18.dp),
-                            color = Color.Black.copy(alpha = 0.80f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
-                        ) {
-                            Text(
-                                text = "Taking long? Tap to switch source",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                            )
+                        manualDeadError -> {
+                            Surface(
+                                onClick = { showSourceSheet = true },
+                                shape = RoundedCornerShape(18.dp),
+                                color = Color.Black.copy(alpha = 0.86f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.stream_choose_another),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+                        showSlowHint -> {
+                            Surface(
+                                onClick = { showSourceSheet = true },
+                                shape = RoundedCornerShape(18.dp),
+                                color = Color.Black.copy(alpha = 0.80f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.stream_slow_hint),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Compact quick-control strip right below the 16:9 video (-10s, Reload, +10s, Fullscreen)
-            if (!inFullscreenMode) {
-                Surface(
-                    color = Color(0xFF1A1A1D),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        QuickPlayerControlPill(
-                            icon = Icons.Rounded.Replay10,
-                            label = "-10s",
-                            onClick = { triggerSeek(-10) },
-                            testTag = "player_seek_back_10",
-                        )
-                        QuickPlayerControlPill(
-                            icon = Icons.Rounded.Refresh,
-                            label = "Reload",
-                            onClick = {
-                                loadProgress = 0
-                                isPageReady = false
-                                showSlowHint = false
-                                reloadKey += 1
-                            },
-                            testTag = "player_reload_button",
-                        )
-                        QuickPlayerControlPill(
-                            icon = Icons.Rounded.Forward10,
-                            label = "+10s",
-                            onClick = { triggerSeek(10) },
-                            testTag = "player_seek_fwd_10",
-                        )
-                        QuickPlayerControlPill(
-                            icon = Icons.Rounded.Fullscreen,
-                            label = "Full",
-                            onClick = { isLandscapeFullscreen = true },
-                            testTag = "player_fullscreen_button",
-                        )
-                    }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
-            }
-
-            // Bottom title/info/sources panel matching Strm.dc.html
+            // Bottom title / Audio-CC / Streams / Episodes panel in portrait
             if (!inFullscreenMode) {
                 Surface(
                     color = MaterialTheme.colorScheme.background,
@@ -591,7 +876,7 @@ fun PlayerRoute(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.Top,
                         ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                                 Text(
                                     text = args.item.title,
                                     style = MaterialTheme.typography.headlineMedium,
@@ -603,7 +888,7 @@ fun PlayerRoute(
                                 val meta = listOfNotNull(
                                     args.item.year.takeIf { it.isNotEmpty() },
                                     if (args.item.isMovie) "Movie" else "Series",
-                                    sourceDisplayText,
+                                    streamDisplayText,
                                 ).joinToString(" • ")
                                 Text(
                                     text = meta,
@@ -613,7 +898,7 @@ fun PlayerRoute(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 if (args.item.voteAverage > 0.0) {
-                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Spacer(modifier = Modifier.height(8.dp))
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -622,7 +907,7 @@ fun PlayerRoute(
                                             imageVector = Icons.Rounded.Star,
                                             contentDescription = null,
                                             tint = NetflikGold,
-                                            modifier = Modifier.size(20.dp),
+                                            modifier = Modifier.size(19.dp),
                                         )
                                         Text(
                                             text = args.item.formattedRating,
@@ -638,50 +923,66 @@ fun PlayerRoute(
                                 }
                             }
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Surface(
                                     onClick = { onToggleSave(args.item) },
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.surfaceContainer,
                                     modifier = Modifier
-                                        .size(52.dp)
+                                        .size(48.dp)
                                         .testTag("player_save_button"),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                                             contentDescription = stringResource(R.string.action_save),
-                                            tint = if (isSaved) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            },
-                                            modifier = Modifier.size(22.dp),
+                                            tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    onClick = {
+                                        scanTracksSignal += 1
+                                        showAudioSheet = true
+                                    },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("open_audio_sheet_button"),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ClosedCaption,
+                                            contentDescription = stringResource(R.string.action_audio_subtitles),
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(20.dp),
                                         )
                                     }
                                 }
                                 Surface(
                                     onClick = { showSourceSheet = true },
-                                    shape = RoundedCornerShape(26.dp),
+                                    shape = RoundedCornerShape(24.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainer,
                                     modifier = Modifier
-                                        .height(52.dp)
+                                        .height(48.dp)
                                         .testTag("open_sources_sheet_button"),
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.SwapHoriz,
+                                            imageVector = if (isAutoMode) Icons.Rounded.AutoMode else Icons.Rounded.Dns,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(20.dp),
+                                            tint = if (isAutoMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(18.dp),
                                         )
                                         Text(
-                                            text = stringResource(R.string.action_switch_source),
-                                            style = MaterialTheme.typography.bodyMedium,
+                                            text = if (isAutoMode) autoIndexedLabel else stringResource(R.string.action_switch_source),
+                                            style = MaterialTheme.typography.labelLarge,
                                             color = MaterialTheme.colorScheme.onSurface,
                                         )
                                     }
@@ -689,7 +990,7 @@ fun PlayerRoute(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(18.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
                         Spacer(modifier = Modifier.height(14.dp))
 
@@ -708,7 +1009,7 @@ fun PlayerRoute(
                                     text = if (args.item.isMovie) {
                                         "Movie • Full Feature"
                                     } else {
-                                        "Season ${args.season} • Episode $currentEpisode"
+                                        "Season $currentSeason • Episode $currentEpisode"
                                     },
                                     style = MaterialTheme.typography.titleLarge,
                                     color = MaterialTheme.colorScheme.onBackground,
@@ -720,12 +1021,7 @@ fun PlayerRoute(
                                     IconButton(
                                         onClick = {
                                             if (currentEpisode > 1) {
-                                                dismissCustomViewIfAny()
-                                                currentEpisode -= 1
-                                                autoSourceIndex = 0
-                                                loadProgress = 0
-                                                isPageReady = false
-                                                onEpisodeChanged(args.season, currentEpisode, selectedMode)
+                                                selectEpisodeAndPlay(currentSeason, currentEpisode - 1, currentTotalEpisodes)
                                             }
                                         },
                                         enabled = currentEpisode > 1,
@@ -743,22 +1039,17 @@ fun PlayerRoute(
                                     }
                                     IconButton(
                                         onClick = {
-                                            if (currentEpisode < args.totalEpisodesInSeason) {
-                                                dismissCustomViewIfAny()
-                                                currentEpisode += 1
-                                                autoSourceIndex = 0
-                                                loadProgress = 0
-                                                isPageReady = false
-                                                onEpisodeChanged(args.season, currentEpisode, selectedMode)
+                                            if (currentEpisode < currentTotalEpisodes) {
+                                                selectEpisodeAndPlay(currentSeason, currentEpisode + 1, currentTotalEpisodes)
                                             }
                                         },
-                                        enabled = currentEpisode < args.totalEpisodesInSeason,
+                                        enabled = currentEpisode < currentTotalEpisodes,
                                         modifier = Modifier.testTag("next_episode_button"),
                                     ) {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                             contentDescription = stringResource(R.string.action_next_episode),
-                                            tint = if (currentEpisode < args.totalEpisodesInSeason) {
+                                            tint = if (currentEpisode < currentTotalEpisodes) {
                                                 MaterialTheme.colorScheme.onBackground
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
@@ -769,20 +1060,37 @@ fun PlayerRoute(
                             }
                         }
 
+                        if (!args.item.isMovie) {
+                            Spacer(modifier = Modifier.height(18.dp))
+                            PlayerEpisodesSection(
+                                seasons = seasons,
+                                selectedSeason = selectedSeason,
+                                activeSeason = currentSeason,
+                                activeEpisode = currentEpisode,
+                                episodes = episodes,
+                                isLoadingEpisodes = isLoadingEpisodes,
+                                fallbackEpisodeCount = currentTotalEpisodes,
+                                onSeasonSelected = onSelectSeason,
+                                onEpisodeSelected = { s, e, total ->
+                                    selectEpisodeAndPlay(s, e, total)
+                                },
+                            )
+                        }
+
                         if (args.item.overview.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(18.dp))
                             Text(
                                 text = args.item.overview,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        Spacer(modifier = Modifier.height(24.dp))
                     }
                 }
             }
         }
 
-        // Attached HTML5 fullscreen custom view
         if (customView != null) {
             AndroidView(
                 modifier = Modifier
@@ -811,21 +1119,19 @@ fun PlayerRoute(
             )
         }
 
-        // Auto-hiding, tap-to-toggle landscape / fullscreen overlay controls (NEVER blocks taps on video!)
+        // Sleek fullscreen top-left controls (hidden on left-edge rewind taps!)
         AnimatedVisibility(
             visible = inFullscreenMode && overlayControlsVisible,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
+                .align(Alignment.TopStart)
                 .zIndex(10f)
                 .displayCutoutPadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Surface(
@@ -840,7 +1146,7 @@ fun PlayerRoute(
                         }
                     },
                     shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.60f),
+                    color = Color.Black.copy(alpha = 0.62f),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
                     modifier = Modifier
                         .size(48.dp)
@@ -856,344 +1162,182 @@ fun PlayerRoute(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        onClick = { triggerSeek(-10) },
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.60f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                        modifier = Modifier.size(48.dp),
+                Surface(
+                    onClick = {
+                        controlsToggleTick += 1
+                        showSourceSheet = true
+                    },
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color.Black.copy(alpha = 0.64f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("landscape_sources_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Replay10,
-                                contentDescription = "Back 10 seconds",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
+                        Icon(
+                            imageVector = if (isAutoMode) Icons.Rounded.AutoMode else Icons.Rounded.Dns,
+                            contentDescription = null,
+                            tint = if (isAutoMode) MaterialTheme.colorScheme.primary else Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = streamDisplayText,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                        )
                     }
+                }
+
+                if (!args.item.isMovie) {
                     Surface(
-                        onClick = { triggerSeek(10) },
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.60f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Forward10,
-                                contentDescription = "Forward 10 seconds",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                    }
-                    Surface(
-                        onClick = { showSourceSheet = true },
+                        onClick = {
+                            controlsToggleTick += 1
+                            showEpisodesSheet = true
+                        },
                         shape = RoundedCornerShape(24.dp),
                         color = Color.Black.copy(alpha = 0.64f),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
                         modifier = Modifier
                             .height(48.dp)
-                            .testTag("landscape_sources_button"),
+                            .testTag("landscape_episodes_button"),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.SwapHoriz,
-                                contentDescription = null,
+                                imageVector = Icons.Rounded.List,
+                                contentDescription = stringResource(R.string.section_episodes),
                                 tint = Color.White,
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
-                                text = sourceDisplayText,
+                                text = "S${currentSeason}:E${currentEpisode}",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = Color.White,
                             )
                         }
                     }
-                    Surface(
-                        onClick = {
-                            dismissCustomViewIfAny()
-                            isLandscapeFullscreen = false
-                        },
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.60f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.FullscreenExit,
-                                contentDescription = "Exit fullscreen",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
+                }
+
+                Surface(
+                    onClick = {
+                        controlsToggleTick += 1
+                        scanTracksSignal += 1
+                        showAudioSheet = true
+                    },
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.62f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("landscape_audio_button"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.ClosedCaption,
+                            contentDescription = stringResource(R.string.action_audio_subtitles),
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        dismissCustomViewIfAny()
+                        isLandscapeFullscreen = false
+                    },
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.62f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.FullscreenExit,
+                            contentDescription = stringResource(R.string.action_exit_fullscreen),
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp),
+                        )
                     }
                 }
             }
         }
     }
 
-    // Sources Bottom Sheet matching Strm.dc.html
     if (showSourceSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showSourceSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 24.dp),
-            ) {
-                Text(
-                    text = "Sources",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Text(
-                    text = "Auto-switches if a source fails",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Spacer(modifier = Modifier.height(14.dp))
+        PlayerStreamsSheet(
+            isMovie = args.item.isMovie,
+            imdbId = args.imdbId,
+            isAutoMode = isAutoMode,
+            selectedMode = selectedMode,
+            activeSource = activeSource,
+            autoDisplayLabel = autoIndexedLabel,
+            isChecking = isAutoMode && !isStreamConfirmedWorking && !allAutoFailed,
+            onDismiss = { showSourceSheet = false },
+            onSelectMode = ::switchToMode,
+            isSourceUsable = ::isSourceUsable,
+        )
+    }
 
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item(key = AUTO_SOURCE_ID) {
-                        AutoSourceRow(
-                            selected = isAutoMode,
-                            activeLabel = activeSource.label,
-                            onClick = { switchToMode(AUTO_SOURCE_ID) },
-                        )
-                    }
-                    items(StreamSources.sources, key = { it.id }) { source ->
-                        val usable = isSourceUsable(source.id, args.item.isMovie, args.imdbId)
-                        val selected = !isAutoMode && source.id == selectedMode
-                        NetflikSourceRow(
-                            source = source,
-                            isMovie = args.item.isMovie,
-                            selected = selected,
-                            usable = usable,
-                            onClick = {
-                                if (usable) {
-                                    switchToMode(source.id)
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-        }
+    if (showAudioSheet) {
+        PlayerAudioSubtitlesSheet(
+            tracks = tracksSnapshot,
+            preferredAudioLang = preferredAudioLang,
+            preferredSubtitleLang = preferredSubtitleLang,
+            selectedSpeed = selectedSpeed,
+            onDismiss = { showAudioSheet = false },
+            onSelectLiveAudio = { index, langCode ->
+                selectAudioSignal = (selectAudioSignal.first + 1) to index.toString()
+                if (langCode.isNotBlank()) onSelectPreferredAudio(langCode.substringBefore("-").substringBefore("_"))
+            },
+            onSelectPreferredAudio = { langCode ->
+                onSelectPreferredAudio(langCode)
+                selectAudioSignal = (selectAudioSignal.first + 1) to langCode
+            },
+            onSelectLiveSubtitle = { selector, langCode ->
+                selectSubtitleSignal = (selectSubtitleSignal.first + 1) to selector
+                onSelectPreferredSubtitle(if (langCode == "off") "off" else langCode.substringBefore("-").substringBefore("_"))
+            },
+            onSelectPreferredSubtitle = { langCode ->
+                onSelectPreferredSubtitle(langCode)
+                selectSubtitleSignal = (selectSubtitleSignal.first + 1) to langCode
+            },
+            onSelectSpeed = { speed ->
+                selectedSpeed = speed
+                playbackSpeedSignal = (playbackSpeedSignal.first + 1) to speed
+            },
+            onOpenStreamsSheet = { showSourceSheet = true },
+        )
+    }
+
+    if (showEpisodesSheet && !args.item.isMovie) {
+        PlayerEpisodesSheet(
+            title = args.item.title,
+            seasons = seasons,
+            selectedSeason = selectedSeason,
+            activeSeason = currentSeason,
+            activeEpisode = currentEpisode,
+            episodes = episodes,
+            isLoadingEpisodes = isLoadingEpisodes,
+            onSeasonSelected = onSelectSeason,
+            onEpisodeSelected = { s, e, total ->
+                selectEpisodeAndPlay(s, e, total)
+            },
+            onDismiss = { showEpisodesSheet = false },
+        )
     }
 }
 
-@Composable
-private fun QuickPlayerControlPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    testTag: String,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        color = Color.Transparent,
-        modifier = Modifier
-            .height(48.dp)
-            .testTag(testTag),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = Color.White,
-                modifier = Modifier.size(22.dp),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = Color.White.copy(alpha = 0.92f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun AutoSourceRow(
-    selected: Boolean,
-    activeLabel: String,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        border = BorderStroke(
-            1.5.dp,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("sheet_source_auto"),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Column {
-                    Text(
-                        text = "Auto",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = if (selected) {
-                            "Auto-switch on · Playing $activeLabel"
-                        } else {
-                            "Automatically switches if a source fails"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .border(
-                        width = 2.dp,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.outline
-                        },
-                        shape = CircleShape,
-                    )
-                    .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (selected) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NetflikSourceRow(
-    source: PlayerSource,
-    isMovie: Boolean,
-    selected: Boolean,
-    usable: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        enabled = usable,
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        border = BorderStroke(
-            1.5.dp,
-            if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("sheet_source_${source.id}"),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column {
-                Text(
-                    text = source.label,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (usable) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                    },
-                )
-                Text(
-                    text = when {
-                        !isMovie && source.movieOnly -> stringResource(R.string.source_unavailable_tv)
-                        source.idType == "kinopoisk" -> stringResource(R.string.source_needs_kp)
-                        source.idType == "imdb" && !usable -> stringResource(R.string.source_needs_imdb)
-                        source.idType == "imdb" -> "IMDb ID · HD"
-                        else -> "TMDB ID · HD"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .border(
-                        width = 2.dp,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.outline
-                        },
-                        shape = CircleShape,
-                    )
-                    .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (selected) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-        }
-    }
+private fun streamNumber(label: String): String {
+    return Regex("\\d+").find(label)?.value ?: label
 }
 
 private fun isSourceUsable(sourceId: String, isMovie: Boolean, imdbId: String?): Boolean {

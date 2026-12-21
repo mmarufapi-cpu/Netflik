@@ -3,7 +3,6 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -28,7 +27,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -203,11 +201,27 @@ private val capsuleTabs = listOf(
     CapsuleTabItem(MainTab.SETTINGS, R.string.nav_settings, NetflikNavIcons.Settings, "nav_settings"),
 )
 
+private fun quickActionTabFor(current: MainTab): MainTab = when (current) {
+    MainTab.HOME -> MainTab.SEARCH
+    MainTab.SEARCH -> MainTab.HOME
+    MainTab.WATCHLIST -> MainTab.SEARCH
+    MainTab.SETTINGS -> MainTab.HOME
+}
+
+private fun labelResFor(tab: MainTab): Int = when (tab) {
+    MainTab.HOME -> R.string.nav_home
+    MainTab.SEARCH -> R.string.nav_search
+    MainTab.WATCHLIST -> R.string.nav_library
+    MainTab.SETTINGS -> R.string.nav_settings
+}
+
 /**
- * Floating capsule navigation bar matching the exact attached HTML/CSS/JS behavior:
+ * Floating capsule navigation bar matching the attached Netflik floating capsule behavior:
  * - Capsule: 16dp side margin, 20dp bottom margin (+ nav bar inset), 66dp height, 33dp radius
  * - Sliding active pill with spring overshoot
- * - Collapses on scroll down past 40px into two 60dp round buttons (left: current tab to expand, right: Search)
+ * - Collapses on scroll down past 40px into two 60dp round buttons:
+ *   left = current tab (tap to expand full bar),
+ *   right = most useful quick destination for the current tab (never duplicating the active tab).
  */
 @Composable
 fun NetflikFloatingNavBar(
@@ -215,7 +229,7 @@ fun NetflikFloatingNavBar(
     collapsed: Boolean,
     onSelectTab: (MainTab) -> Unit,
     onExpand: () -> Unit,
-    onQuickSearch: () -> Unit,
+    onQuickNavigate: (MainTab) -> Unit = onSelectTab,
     modifier: Modifier = Modifier,
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -253,20 +267,21 @@ fun NetflikFloatingNavBar(
                 ) {
                     val tabCount = capsuleTabs.size
                     val pillWidth = maxWidth / tabCount
+                    val pillWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { pillWidth.toPx() }
                     val selectedIndex = capsuleTabs.indexOfFirst { it.tab == selectedTab }.coerceAtLeast(0)
-                    val animatedOffset by animateDpAsState(
-                        targetValue = pillWidth * selectedIndex,
+                    val animatedOffsetPx by animateFloatAsState(
+                        targetValue = pillWidthPx * selectedIndex,
                         animationSpec = spring(
-                            dampingRatio = 0.68f,
+                            dampingRatio = 0.72f,
                             stiffness = Spring.StiffnessMediumLow,
                         ),
-                        label = "nav_pill_offset",
+                        label = "nav_pill_offset_px",
                     )
 
-                    // Sliding active pill
+                    // Sliding active pill animated strictly on the GPU render thread
                     Box(
                         modifier = Modifier
-                            .offset(x = animatedOffset)
+                            .graphicsLayer { translationX = animatedOffsetPx }
                             .width(pillWidth)
                             .height(56.dp)
                             .clip(RoundedCornerShape(28.dp))
@@ -359,6 +374,14 @@ fun NetflikFloatingNavBar(
             )
         }
 
+        val quickTarget = quickActionTabFor(selectedTab)
+        val quickIcon = if (quickTarget == MainTab.SEARCH) {
+            NetflikNavIcons.SearchStroke
+        } else {
+            NetflikNavIcons.iconFor(quickTarget)
+        }
+        val quickLabel = stringResource(labelResFor(quickTarget))
+
         AnimatedVisibility(
             visible = collapsed,
             enter = fadeIn(tween(240)) + scaleIn(
@@ -373,13 +396,13 @@ fun NetflikFloatingNavBar(
                 .align(Alignment.BottomEnd),
         ) {
             RoundNavButton(
-                icon = NetflikNavIcons.SearchStroke,
+                icon = quickIcon,
                 tint = inactiveColor,
                 surfaceColor = surfaceColor,
                 borderColor = borderColor,
-                contentDescription = stringResource(R.string.nav_search),
-                onClick = onQuickSearch,
-                testTag = "nav_quick_search_button",
+                contentDescription = quickLabel,
+                onClick = { onQuickNavigate(quickTarget) },
+                testTag = "nav_quick_${quickTarget.name.lowercase()}_button",
             )
         }
     }

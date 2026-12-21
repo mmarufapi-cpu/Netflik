@@ -1,6 +1,6 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -31,33 +31,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 
 /**
- * Lightweight, theme-aware skeleton shimmer effect that works seamlessly in both Dark and Light modes.
+ * Lightweight, GPU-composited skeleton shimmer pulse that animates on the render thread
+ * with zero per-frame Brush allocations so skeleton screens never lag or stutter.
  */
 fun Modifier.shimmerEffect(): Modifier = composed {
-    val base = MaterialTheme.colorScheme.surfaceContainerHigh
-    val highlight = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)
+    val base = MaterialTheme.colorScheme.surfaceContainerHighest
     val transition = rememberInfiniteTransition(label = "shimmer")
-    val translate by transition.animateFloat(
-        initialValue = -400f,
-        targetValue = 1200f,
+    val pulse by transition.animateFloat(
+        initialValue = 0.42f,
+        targetValue = 0.92f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
+            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
         ),
-        label = "shimmer_x",
+        label = "shimmer_alpha",
     )
-    background(
-        brush = Brush.linearGradient(
-            colors = listOf(base, highlight, base),
-            start = Offset(translate, 0f),
-            end = Offset(translate + 420f, 180f),
-        )
-    )
+    graphicsLayer { alpha = pulse }
+        .background(base)
 }
 
 @Composable

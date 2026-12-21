@@ -26,21 +26,21 @@ object StreamSources {
     val sources = listOf(
         PlayerSource(
             id = "vidrift",
-            label = "Source 1",
+            label = "Stream 1",
             params = mapOf("title" to "true", "hide" to "next,episodes,cast"),
             movieUrl = { id -> "https://embed.vidrift.net/embed/movie/$id" },
             tvUrl = { id, s, e -> "https://embed.vidrift.net/embed/tv/$id/$s/$e" }
         ),
         PlayerSource(
             id = "vidsrc",
-            label = "Source 2",
+            label = "Stream 2",
             params = mapOf("autoplay" to "1"),
             movieUrl = { id -> "https://vsembed.su/embed/movie/$id" },
             tvUrl = { id, s, e -> "https://vsembed.su/embed/tv/$id/$s/$e" }
         ),
         PlayerSource(
             id = "vidfast",
-            label = "Source 3",
+            label = "Stream 3",
             params = mapOf(
                 "autoPlay" to "true",
                 "poster" to "true",
@@ -52,7 +52,7 @@ object StreamSources {
         ),
         PlayerSource(
             id = "vidlove",
-            label = "Source 4",
+            label = "Stream 4",
             params = mapOf(
                 "autoplay" to "true",
                 "autonext" to "false",
@@ -63,19 +63,19 @@ object StreamSources {
         ),
         PlayerSource(
             id = "aether",
-            label = "Source 5",
+            label = "Stream 5",
             movieUrl = { id -> "https://aether.ist/media/tmdb-movie-$id" },
             tvUrl = { id, s, e -> "https://aether.ist/media/tmdb-tv-$id/$s/$e" }
         ),
         PlayerSource(
             id = "vidnest",
-            label = "Source 6",
+            label = "Stream 6",
             movieUrl = { id -> "https://vidnest.fun/movie/$id" },
             tvUrl = { id, s, e -> "https://vidnest.fun/tv/$id/$s/$e" }
         ),
         PlayerSource(
             id = "devideosrc",
-            label = "Source 7 (DE)",
+            label = "Stream 7 (DE)",
             idType = "imdb",
             params = mapOf("autoplay" to "1", "muted" to "0"),
             movieUrl = { imdbId -> "https://devideosrc.co/custom/movie/$imdbId" },
@@ -83,13 +83,13 @@ object StreamSources {
         ),
         PlayerSource(
             id = "frembed",
-            label = "Source 8 (FR)",
+            label = "Stream 8 (FR)",
             movieUrl = { id -> "https://frembed.uno/embed/movie/$id" },
             tvUrl = { id, s, e -> "https://frembed.uno/embed/serie/$id?sa=$s&epi=$e" }
         ),
         PlayerSource(
             id = "kinohub",
-            label = "Source 9 (RU)",
+            label = "Stream 9 (RU)",
             idType = "kinopoisk",
             movieOnly = true,
             movieUrl = { kpId -> "https://on.kinohub.vip/movie/$kpId" }

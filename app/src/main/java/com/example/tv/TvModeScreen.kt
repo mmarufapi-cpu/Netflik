@@ -1,0 +1,1458 @@
+package com.example.tv
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.animateFloatAsState
+import coil.ImageLoader
+import coil.compose.SubcomposeAsyncImage
+import coil.decode.SvgDecoder
+import com.example.R
+import com.example.ui.components.rememberCollapsibleNavState
+import com.example.ui.components.shimmerEffect
+import com.example.ui.screens.AppearanceSelectorRow
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.NetflikDarkNavBarBg
+import com.example.ui.theme.NetflikDarkNavInactive
+import com.example.ui.theme.NetflikLightNavBarBg
+import com.example.ui.theme.NetflikLightNavInactive
+
+@Composable
+fun TvModeScreen(
+    uiState: TvUiState,
+    favoriteIds: Set<String>,
+    autoSwitchStreams: Boolean,
+    themeMode: String,
+    onRetry: () -> Unit,
+    onToggleFavorite: (String) -> Unit,
+    onToggleAutoSwitch: (Boolean) -> Unit,
+    onSelectThemeMode: (String) -> Unit,
+    onExitTvMode: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val svgImageLoader = remember(context) {
+        ImageLoader.Builder(context)
+            .components { add(SvgDecoder.Factory()) }
+            .crossfade(true)
+            .build()
+    }
+
+    var selectedTab by rememberSaveable { mutableStateOf(TvTab.LIVE) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var filterState by remember { mutableStateOf(TvFilterState()) }
+    var showFiltersSheet by remember { mutableStateOf(false) }
+    var activeChannel by remember { mutableStateOf<TvChannel?>(null) }
+
+    val navState = rememberCollapsibleNavState()
+    val isDark = LocalIsDarkTheme.current
+    val navBarBg = if (isDark) NetflikDarkNavBarBg else NetflikLightNavBarBg
+    val navInactive = if (isDark) NetflikDarkNavInactive else NetflikLightNavInactive
+
+    val allChannels = (uiState as? TvUiState.Success)?.channels.orEmpty()
+
+    // Derive categories strictly from the actual loaded channels (never hardcoded)
+    val categoryCounts = remember(allChannels) {
+        val counts = LinkedHashMap<String, Int>()
+        allChannels.forEach { ch ->
+            val cat = ch.category.ifBlank { "General" }
+            counts[cat] = (counts[cat] ?: 0) + 1
+        }
+        counts.entries.sortedByDescending { it.value }.map { it.key to it.value }
+    }
+
+    // Derive countries strictly from the actual loaded channels (never hardcoded)
+    val countryCounts = remember(allChannels) {
+        val counts = LinkedHashMap<String, Int>()
+        allChannels.forEach { ch ->
+            val country = ch.country.trim()
+            if (country.isNotBlank()) {
+                counts[country] = (counts[country] ?: 0) + 1
+            }
+        }
+        counts.entries.sortedByDescending { it.value }.map { it.key to it.value }
+    }
+
+    val filteredChannels = remember(allChannels, searchQuery, filterState, favoriteIds) {
+        val q = searchQuery.trim().lowercase()
+        val base = allChannels.filter { ch ->
+            val matchesQuery = q.isBlank() ||
+                ch.name.lowercase().contains(q) ||
+                ch.category.lowercase().contains(q) ||
+                ch.country.lowercase().contains(q) ||
+                ch.language.lowercase().contains(q)
+            val matchesCat = filterState.selectedCategory == "All" ||
+                ch.category.equals(filterState.selectedCategory, ignoreCase = true)
+            val matchesCountry = filterState.selectedCountry == "All" ||
+                ch.country.equals(filterState.selectedCountry, ignoreCase = true)
+            val matchesFav = !filterState.favoritesOnly || ch.id in favoriteIds
+            val matchesHd = !filterState.hdOnly || ch.hasHd
+            val matchesMulti = !filterState.multiStreamOnly || ch.hasBackupLinks
+            matchesQuery && matchesCat && matchesCountry && matchesFav && matchesHd && matchesMulti
+        }
+        when (filterState.sortOrder) {
+            TvSortOrder.DEFAULT -> base
+            TvSortOrder.A_TO_Z -> base.sortedBy { it.name.lowercase() }
+            TvSortOrder.Z_TO_A -> base.sortedByDescending { it.name.lowercase() }
+        }
+    }
+
+    val favoriteChannels = remember(allChannels, favoriteIds) {
+        allChannels.filter { it.id in favoriteIds }
+    }
+
+    fun switchTab(tab: TvTab) {
+        selectedTab = tab
+        navState.reset()
+    }
+
+    BackHandler(enabled = activeChannel == null) {
+        if (selectedTab != TvTab.LIVE) {
+            switchTab(TvTab.LIVE)
+        } else {
+            onExitTvMode()
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useNavRail = maxWidth >= 600.dp
+
+            val contentArea: @Composable (Modifier) -> Unit = { contentMod ->
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        val forward = targetState.ordinal >= initialState.ordinal
+                        val dir = if (forward) 1 else -1
+                        (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { dir * (it / 8) } +
+                            fadeIn(tween(220))) togetherWith
+                            (slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { -dir * (it / 10) } +
+                                fadeOut(tween(160)))
+                    },
+                    label = "tv_tab_transition",
+                    modifier = contentMod,
+                ) { tab ->
+                    when (tab) {
+                        TvTab.LIVE -> TvLiveFeedTab(
+                            uiState = uiState,
+                            allCount = allChannels.size,
+                            categoryCounts = categoryCounts,
+                            filteredChannels = filteredChannels,
+                            searchQuery = searchQuery,
+                            filterState = filterState,
+                            imageLoader = svgImageLoader,
+                            onSearchChange = { searchQuery = it },
+                            onSelectCategory = { cat -> filterState = filterState.copy(selectedCategory = cat) },
+                            onOpenFilters = { showFiltersSheet = true },
+                            onRetry = onRetry,
+                            onChannelClick = { ch -> activeChannel = ch },
+                        )
+                        TvTab.FAVORITES -> TvFavoritesTab(
+                            channels = favoriteChannels,
+                            imageLoader = svgImageLoader,
+                            onChannelClick = { ch -> activeChannel = ch },
+                            onRemoveFavorite = onToggleFavorite,
+                        )
+                        TvTab.SETTINGS -> TvSettingsTab(
+                            themeMode = themeMode,
+                            autoSwitchStreams = autoSwitchStreams,
+                            onSelectThemeMode = onSelectThemeMode,
+                            onToggleAutoSwitch = onToggleAutoSwitch,
+                            onBackToMovies = onExitTvMode,
+                        )
+                    }
+                }
+            }
+
+            if (useNavRail) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    NavigationRail(
+                        containerColor = navBarBg,
+                        modifier = Modifier.fillMaxHeight(),
+                    ) {
+                        TvTab.entries.forEach { tab ->
+                            val selected = selectedTab == tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { switchTab(tab) },
+                                icon = {
+                                    Icon(
+                                        imageVector = tvTabIcon(tab),
+                                        contentDescription = stringResource(tvTabLabelRes(tab)),
+                                    )
+                                },
+                                label = { Text(stringResource(tvTabLabelRes(tab))) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = Color.Transparent,
+                                    unselectedIconColor = navInactive,
+                                    unselectedTextColor = navInactive,
+                                ),
+                            )
+                        }
+                    }
+                    contentArea(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(navState.nestedScrollConnection),
+                ) {
+                    contentArea(Modifier.fillMaxSize())
+
+                    TvFloatingNavBar(
+                        selectedTab = selectedTab,
+                        collapsed = navState.collapsed,
+                        onSelectTab = ::switchTab,
+                        onExpand = navState::expand,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+            }
+        }
+
+        // Fullscreen channel player overlay
+        val currentPlayerChannel = activeChannel
+        if (currentPlayerChannel != null) {
+            TvPlayerScreen(
+                channel = currentPlayerChannel,
+                allChannels = allChannels,
+                isFavorite = currentPlayerChannel.id in favoriteIds,
+                autoSwitchEnabled = autoSwitchStreams,
+                imageLoader = svgImageLoader,
+                onBack = { activeChannel = null },
+                onToggleFavorite = onToggleFavorite,
+                onSelectChannel = { next -> activeChannel = next },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        if (showFiltersSheet) {
+            TvFiltersBottomSheet(
+                filterState = filterState,
+                countryCounts = countryCounts,
+                resultCount = filteredChannels.size,
+                onUpdate = { filterState = it },
+                onReset = {
+                    filterState = TvFilterState(selectedCategory = filterState.selectedCategory)
+                },
+                onDismiss = { showFiltersSheet = false },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvLiveFeedTab(
+    uiState: TvUiState,
+    allCount: Int,
+    categoryCounts: List<Pair<String, Int>>,
+    filteredChannels: List<TvChannel>,
+    searchQuery: String,
+    filterState: TvFilterState,
+    imageLoader: ImageLoader,
+    onSearchChange: (String) -> Unit,
+    onSelectCategory: (String) -> Unit,
+    onOpenFilters: () -> Unit,
+    onRetry: () -> Unit,
+    onChannelClick: (TvChannel) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 124.dp),
+    ) {
+        item(key = "tv_header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LiveTv,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(26.dp),
+                    )
+                    Column {
+                        Text(
+                            text = stringResource(R.string.tv_live_title),
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        if (allCount > 0) {
+                            Text(
+                                text = "$allCount channels live",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                if (allCount > 0) {
+                    IconButton(
+                        onClick = onRetry,
+                        modifier = Modifier.testTag("tv_refresh_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh channels",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+
+        item(key = "tv_search_filter_bar") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.tv_search_hint),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = onSearchChange,
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("tv_search_input"),
+                            )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onSearchChange("") },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear search",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val activeCount = filterState.activeSheetFilterCount
+                Box {
+                    Surface(
+                        onClick = onOpenFilters,
+                        shape = CircleShape,
+                        color = if (activeCount > 0) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (activeCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("tv_filters_button"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = stringResource(R.string.tv_filters_title),
+                                tint = if (activeCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                    }
+                    if (activeCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = activeCount.toString(),
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+
+        if (uiState is TvUiState.Success && categoryCounts.isNotEmpty()) {
+            item(key = "tv_category_chips") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item(key = "cat_all") {
+                        TvCategoryChip(
+                            label = "All",
+                            count = allCount,
+                            selected = filterState.selectedCategory == "All",
+                            onClick = { onSelectCategory("All") },
+                            testTag = "tv_cat_all",
+                        )
+                    }
+                    items(categoryCounts, key = { "cat_${it.first}" }) { (cat, count) ->
+                        TvCategoryChip(
+                            label = cat,
+                            count = count,
+                            selected = filterState.selectedCategory.equals(cat, ignoreCase = true),
+                            onClick = { onSelectCategory(cat) },
+                            testTag = "tv_cat_${cat.lowercase().replace(' ', '_')}",
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+
+        when (uiState) {
+            TvUiState.Loading -> {
+                item(key = "tv_loading") {
+                    TvLoadingGrid()
+                }
+            }
+            is TvUiState.Error -> {
+                item(key = "tv_error") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 28.dp, vertical = 64.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LiveTv,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(44.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.tv_load_error),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = uiState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Button(
+                            onClick = onRetry,
+                            shape = RoundedCornerShape(24.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.testTag("tv_retry_button"),
+                        ) {
+                            Text("Retry")
+                        }
+                    }
+                }
+            }
+            is TvUiState.Success -> {
+                if (filteredChannels.isEmpty()) {
+                    item(key = "tv_empty") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 28.dp, vertical = 72.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.tv_empty_channels),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                } else {
+                    val rows = filteredChannels.chunked(4)
+                    items(rows, key = { row -> "row_${row.first().id}" }) { rowItems ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            rowItems.forEach { ch ->
+                                TvChannelGridCell(
+                                    channel = ch,
+                                    imageLoader = imageLoader,
+                                    onClick = { onChannelClick(ch) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            repeat(4 - rowItems.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvLoadingGrid() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.tv_loading_channels),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        repeat(5) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                repeat(4) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(66.dp)
+                                .clip(CircleShape)
+                                .shimmerEffect(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.75f)
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .shimmerEffect(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvCategoryChip(
+    label: String,
+    count: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+        animationSpec = tween(200),
+        label = "tv_cat_bg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+        animationSpec = tween(200),
+        label = "tv_cat_fg",
+    )
+    val countColor = if (selected) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Row(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .height(38.dp)
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .border(
+                1.dp,
+                if (selected) Color.Transparent else MaterialTheme.colorScheme.outlineVariant,
+                RoundedCornerShape(50),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+        Text(
+            text = count.toString(),
+            color = countColor,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+internal fun TvChannelGridCell(
+    channel: TvChannel,
+    imageLoader: ImageLoader,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp, horizontal = 2.dp)
+            .testTag("tv_channel_${channel.id}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            TvChannelLogoCircle(
+                logoUrl = channel.logoUrl,
+                channelName = channel.name,
+                imageLoader = imageLoader,
+                sizeDp = 68,
+            )
+            if (channel.hasHd) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color.Black.copy(alpha = 0.82f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 0.dp, top = 0.dp),
+                ) {
+                    Text(
+                        text = "HD",
+                        color = Color.White,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 2.dp, bottom = 2.dp)
+                    .size(11.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFE50914)),
+            )
+        }
+        Text(
+            text = channel.name,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            lineHeight = 13.sp,
+        )
+    }
+}
+
+@Composable
+internal fun TvChannelLogoCircle(
+    logoUrl: String?,
+    channelName: String,
+    imageLoader: ImageLoader,
+    sizeDp: Int,
+) {
+    val isDark = LocalIsDarkTheme.current
+    val fallbackBg = if (isDark) Color(0xFF1F1F24) else Color(0xFFF3F3F5)
+    val borderCol = MaterialTheme.colorScheme.outlineVariant
+
+    val initials = remember(channelName) {
+        channelName.trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString("") { it.first().uppercase() }
+            .ifBlank { "TV" }
+    }
+
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(CircleShape)
+            .background(if (!logoUrl.isNullOrBlank()) Color.White else fallbackBg)
+            .border(1.dp, borderCol, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!logoUrl.isNullOrBlank()) {
+            SubcomposeAsyncImage(
+                model = logoUrl,
+                imageLoader = imageLoader,
+                contentDescription = channelName,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(9.dp),
+                error = {
+                    Text(
+                        text = initials,
+                        color = Color(0xFF18181B),
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = (sizeDp * 0.28f).sp,
+                    )
+                },
+                loading = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .shimmerEffect(),
+                    )
+                },
+            )
+        } else {
+            Text(
+                text = initials,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = (sizeDp * 0.28f).sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvFavoritesTab(
+    channels: List<TvChannel>,
+    imageLoader: ImageLoader,
+    onChannelClick: (TvChannel) -> Unit,
+    onRemoveFavorite: (String) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 124.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "fav_header") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(bottom = 8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Star,
+                    contentDescription = null,
+                    tint = Color(0xFFFFC107),
+                    modifier = Modifier.size(26.dp),
+                )
+                Text(
+                    text = stringResource(R.string.tv_favorites_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+            }
+        }
+
+        if (channels.isEmpty()) {
+            item(key = "fav_empty") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 80.dp, horizontal = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.StarOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(48.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.tv_empty_favorites),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        } else {
+            items(channels, key = { "fav_${it.id}" }) { ch ->
+                Surface(
+                    onClick = { onChannelClick(ch) },
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        TvChannelLogoCircle(
+                            logoUrl = ch.logoUrl,
+                            channelName = ch.name,
+                            imageLoader = imageLoader,
+                            sizeDp = 48,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = ch.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (ch.metaLine.isNotBlank()) {
+                                Text(
+                                    text = ch.metaLine,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        IconButton(onClick = { onRemoveFavorite(ch.id) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = "Remove favorite",
+                                tint = Color(0xFFFFC107),
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Play",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvSettingsTab(
+    themeMode: String,
+    autoSwitchStreams: Boolean,
+    onSelectThemeMode: (String) -> Unit,
+    onToggleAutoSwitch: (Boolean) -> Unit,
+    onBackToMovies: () -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 124.dp),
+    ) {
+        item(key = "tv_settings_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.tv_nav_settings),
+                    style = MaterialTheme.typography.displaySmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Image(
+                    painter = painterResource(id = R.drawable.logo_netflik_tv),
+                    contentDescription = "Netflik TV",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.height(26.dp),
+                )
+            }
+            Spacer(modifier = Modifier.height(20.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+        }
+
+        item(key = "tv_appearance") {
+            AppearanceSelectorRow(
+                selectedMode = themeMode,
+                onSelectMode = onSelectThemeMode,
+            )
+        }
+
+        item(key = "tv_auto_switch") {
+            TvSwitchRow(
+                title = stringResource(R.string.tv_auto_switch),
+                subtitle = stringResource(R.string.tv_auto_switch_sub),
+                checked = autoSwitchStreams,
+                onCheckedChange = onToggleAutoSwitch,
+                testTag = "tv_auto_switch_row",
+            )
+        }
+
+        item(key = "tv_back_movies") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onBackToMovies)
+                    .testTag("tv_back_to_movies_row"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Movie,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = stringResource(R.string.tv_back_to_movies),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                            Text(
+                                text = stringResource(R.string.tv_back_to_movies_sub),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String,
+) {
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        label = "tv_switch_track",
+    )
+    val density = LocalDensity.current
+    val knobOffsetPx by animateFloatAsState(
+        targetValue = with(density) { (if (checked) 21.dp else 3.dp).toPx() },
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "tv_switch_knob_px",
+    )
+    val topOffsetPx = with(density) { 3.dp.toPx() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .testTag(testTag),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 17.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(46.dp)
+                    .height(28.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(trackColor),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            translationX = knobOffsetPx
+                            translationY = topOffsetPx
+                        }
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(Color.White),
+                )
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TvFiltersBottomSheet(
+    filterState: TvFilterState,
+    countryCounts: List<Pair<String, Int>>,
+    resultCount: Int,
+    onUpdate: (TvFilterState) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var countryExpanded by remember { mutableStateOf(false) }
+    var sortExpanded by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 18.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.tv_filters_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                TextButton(onClick = onReset) {
+                    Text(
+                        text = stringResource(R.string.tv_filters_reset),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(340.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                // Country accordion strictly populated from actual loaded channels
+                if (countryCounts.isNotEmpty()) {
+                    item(key = "country_header") {
+                        AccordionHeader(
+                            title = "Country",
+                            value = filterState.selectedCountry,
+                            expanded = countryExpanded,
+                            onClick = { countryExpanded = !countryExpanded },
+                        )
+                    }
+                    item(key = "country_body") {
+                        AnimatedVisibility(visible = countryExpanded) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                FilterRadioRow(
+                                    label = "All countries",
+                                    count = countryCounts.sumOf { it.second },
+                                    selected = filterState.selectedCountry == "All",
+                                    onClick = {
+                                        onUpdate(filterState.copy(selectedCountry = "All"))
+                                        countryExpanded = false
+                                    },
+                                )
+                                countryCounts.forEach { (country, count) ->
+                                    FilterRadioRow(
+                                        label = country,
+                                        count = count,
+                                        selected = filterState.selectedCountry.equals(country, true),
+                                        onClick = {
+                                            onUpdate(filterState.copy(selectedCountry = country))
+                                            countryExpanded = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Sort by accordion
+                item(key = "sort_header") {
+                    AccordionHeader(
+                        title = "Sort by",
+                        value = filterState.sortOrder.label,
+                        expanded = sortExpanded,
+                        onClick = { sortExpanded = !sortExpanded },
+                    )
+                }
+                item(key = "sort_body") {
+                    AnimatedVisibility(visible = sortExpanded) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            TvSortOrder.entries.forEach { order ->
+                                FilterRadioRow(
+                                    label = order.label,
+                                    count = null,
+                                    selected = filterState.sortOrder == order,
+                                    onClick = {
+                                        onUpdate(filterState.copy(sortOrder = order))
+                                        sortExpanded = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item(key = "toggle_fav") {
+                    TvSwitchRow(
+                        title = "Favorites only",
+                        subtitle = "Show only starred channels",
+                        checked = filterState.favoritesOnly,
+                        onCheckedChange = { onUpdate(filterState.copy(favoritesOnly = it)) },
+                        testTag = "tv_filter_favorites_only",
+                    )
+                }
+                item(key = "toggle_hd") {
+                    TvSwitchRow(
+                        title = "HD only",
+                        subtitle = "Hide standard-definition feeds",
+                        checked = filterState.hdOnly,
+                        onCheckedChange = { onUpdate(filterState.copy(hdOnly = it)) },
+                        testTag = "tv_filter_hd_only",
+                    )
+                }
+                item(key = "toggle_multi") {
+                    TvSwitchRow(
+                        title = "Backup links only",
+                        subtitle = "Channels with multiple streams",
+                        checked = filterState.multiStreamOnly,
+                        onCheckedChange = { onUpdate(filterState.copy(multiStreamOnly = it)) },
+                        testTag = "tv_filter_multi_only",
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("tv_filters_apply_button"),
+            ) {
+                Text(
+                    text = "Show $resultCount channels",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccordionHeader(
+    title: String,
+    value: String,
+    expanded: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 15.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+    }
+}
+
+@Composable
+private fun FilterRadioRow(
+    label: String,
+    count: Int?,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            )
+            if (count != null) {
+                Text(
+                    text = "($count)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}

@@ -5,7 +5,20 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -21,8 +34,10 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -35,6 +50,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.tv.TvModeScreen
 import com.example.ui.AppOverlay
 import com.example.ui.MainTab
 import com.example.ui.MainViewModel
@@ -46,11 +62,13 @@ import com.example.ui.components.rememberCollapsibleNavState
 import com.example.ui.screens.DetailScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.HomeUiState
+import com.example.ui.screens.PersonScreen
 import com.example.ui.screens.PlayerRoute
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SectionListScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.WatchlistScreen
+import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.NetflikDarkNavBarBg
 import com.example.ui.theme.NetflikDarkNavInactive
 import com.example.ui.theme.NetflikLightNavBarBg
@@ -63,8 +81,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val viewModel: MainViewModel = viewModel()
-            val darkMode by viewModel.darkMode.collectAsStateWithLifecycle()
-            StreambertTheme(darkTheme = darkMode) {
+            val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val resolvedDarkTheme = when (themeMode.lowercase()) {
+                "light" -> false
+                "dark" -> true
+                else -> systemDark
+            }
+            StreambertTheme(darkTheme = resolvedDarkTheme) {
                 NetflikApp(viewModel = viewModel)
             }
         }
@@ -90,18 +114,23 @@ fun NetflikApp(
     viewModel: MainViewModel = viewModel(),
 ) {
     var showSplash by rememberSaveable { mutableStateOf(true) }
+    var isTvMode by rememberSaveable { mutableStateOf(false) }
+    var modeTransitionTargetTv by remember { mutableStateOf<Boolean?>(null) }
     val navState = rememberCollapsibleNavState()
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val overlayStack by viewModel.overlayStack.collectAsStateWithLifecycle()
     val homeState by viewModel.homeState.collectAsStateWithLifecycle()
-    val selectedHomeCategory by viewModel.selectedHomeCategory.collectAsStateWithLifecycle()
-    val homeCategoryItems by viewModel.homeCategoryItems.collectAsStateWithLifecycle()
-    val isLoadingHomeCategory by viewModel.isLoadingHomeCategory.collectAsStateWithLifecycle()
+    val activeHomeTab by viewModel.activeHomeTab.collectAsStateWithLifecycle()
+    val activeTabFeed by viewModel.activeTabFeed.collectAsStateWithLifecycle()
+    val isLoadingHomeTab by viewModel.isLoadingHomeTab.collectAsStateWithLifecycle()
+    val homeTabError by viewModel.homeTabError.collectAsStateWithLifecycle()
+    val isRefreshingHome by viewModel.isRefreshingHome.collectAsStateWithLifecycle()
     val moodBackdrops by viewModel.moodBackdrops.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
     val detailState by viewModel.detailState.collectAsStateWithLifecycle()
+    val personState by viewModel.personState.collectAsStateWithLifecycle()
     val watchlist by viewModel.watchlist.collectAsStateWithLifecycle()
     val watchHistory by viewModel.watchHistory.collectAsStateWithLifecycle()
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
@@ -109,13 +138,29 @@ fun NetflikApp(
     val preferredSourceId by viewModel.preferredSourceId.collectAsStateWithLifecycle()
     val autoplayNext by viewModel.autoplayNext.collectAsStateWithLifecycle()
     val profileIndex by viewModel.profileIndex.collectAsStateWithLifecycle()
-    val darkMode by viewModel.darkMode.collectAsStateWithLifecycle()
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val tvUiState by viewModel.tvUiState.collectAsStateWithLifecycle()
+    val tvFavorites by viewModel.tvFavorites.collectAsStateWithLifecycle()
+    val tvAutoSwitch by viewModel.tvAutoSwitch.collectAsStateWithLifecycle()
+    val preferredAudioLang by viewModel.preferredAudioLang.collectAsStateWithLifecycle()
+    val preferredSubtitleLang by viewModel.preferredSubtitleLang.collectAsStateWithLifecycle()
+    val playerSeasons by viewModel.playerSeasons.collectAsStateWithLifecycle()
+    val playerSelectedSeason by viewModel.playerSelectedSeason.collectAsStateWithLifecycle()
+    val playerEpisodes by viewModel.playerEpisodes.collectAsStateWithLifecycle()
+    val isLoadingPlayerEpisodes by viewModel.isLoadingPlayerEpisodes.collectAsStateWithLifecycle()
     val showTokenDialog by viewModel.showTokenDialog.collectAsStateWithLifecycle()
     val isSavingToken by viewModel.isSavingToken.collectAsStateWithLifecycle()
     val tokenError by viewModel.tokenError.collectAsStateWithLifecycle()
 
-    val navBarBg = if (darkMode) NetflikDarkNavBarBg else NetflikLightNavBarBg
-    val navInactive = if (darkMode) NetflikDarkNavInactive else NetflikLightNavInactive
+    LaunchedEffect(isTvMode) {
+        if (isTvMode) {
+            viewModel.loadTvChannels()
+        }
+    }
+
+    val isDark = LocalIsDarkTheme.current
+    val navBarBg = if (isDark) NetflikDarkNavBarBg else NetflikLightNavBarBg
+    val navInactive = if (isDark) NetflikDarkNavInactive else NetflikLightNavInactive
 
     val topOverlay = overlayStack.lastOrNull()
     val trendingForSearch = (homeState as? HomeUiState.Success)
@@ -129,7 +174,7 @@ fun NetflikApp(
     }
 
     // Pressing Back on Settings / Search / Library returns cleanly to Home
-    BackHandler(enabled = topOverlay == null && selectedTab != MainTab.HOME) {
+    BackHandler(enabled = !isTvMode && topOverlay == null && selectedTab != MainTab.HOME) {
         switchTab(MainTab.HOME)
     }
 
@@ -142,68 +187,85 @@ fun NetflikApp(
             val useNavRail = maxWidth >= 600.dp
 
             val tabContent: @Composable (Modifier) -> Unit = { contentModifier ->
-                when (selectedTab) {
-                    MainTab.HOME -> HomeScreen(
-                        uiState = homeState,
-                        watchHistory = watchHistory,
-                        selectedCategory = selectedHomeCategory,
-                        categoryItems = homeCategoryItems,
-                        isLoadingCategory = isLoadingHomeCategory,
-                        onSelectCategory = { cat ->
-                            viewModel.selectHomeCategory(cat.name, cat.movieGenreId, cat.tvGenreId)
-                        },
-                        onClearCategory = viewModel::clearHomeCategory,
-                        onRetry = viewModel::loadHome,
-                        onItemClick = viewModel::openDetail,
-                        onQuickPlay = { item, s, e -> viewModel.openPlayer(item, s, e) },
-                        onSearchTap = { switchTab(MainTab.SEARCH) },
-                        onViewMore = viewModel::openSectionList,
-                        onOpenTokenDialog = viewModel::openTokenDialog,
-                        onSaveToken = viewModel::saveTmdbToken,
-                        isSavingToken = isSavingToken,
-                        tokenError = tokenError,
-                        modifier = contentModifier,
-                    )
-                    MainTab.SEARCH -> SearchScreen(
-                        query = searchQuery,
-                        uiState = searchState,
-                        trendingItems = trendingForSearch,
-                        moodBackdrops = moodBackdrops,
-                        onQueryChange = viewModel::onSearchQueryChange,
-                        onSearchSubmit = viewModel::submitSearch,
-                        onMoodClick = { mood ->
-                            viewModel.searchByMood(mood.name, mood.movieGenreId, mood.tvGenreId)
-                        },
-                        onItemClick = viewModel::openDetail,
-                        onOpenTokenDialog = viewModel::openTokenDialog,
-                        onSaveToken = viewModel::saveTmdbToken,
-                        isSavingToken = isSavingToken,
-                        tokenError = tokenError,
-                        modifier = contentModifier,
-                    )
-                    MainTab.WATCHLIST -> WatchlistScreen(
-                        watchlist = watchlist,
-                        watchHistory = watchHistory,
-                        onItemClick = viewModel::openDetail,
-                        onQuickPlay = { item, s, e -> viewModel.openPlayer(item, s, e) },
-                        modifier = contentModifier,
-                    )
-                    MainTab.SETTINGS -> SettingsScreen(
-                        selectedProfileIndex = profileIndex,
-                        darkMode = darkMode,
-                        autoplayNext = autoplayNext,
-                        preferredSourceId = preferredSourceId,
-                        customTokenSaved = customTmdbToken.isNotBlank(),
-                        hasDefaultToken = viewModel.hasDefaultToken,
-                        recentSearchCount = recentSearches.size,
-                        onSelectProfile = viewModel::setProfileIndex,
-                        onToggleDarkMode = viewModel::setDarkMode,
-                        onToggleAutoplay = viewModel::setAutoplayNext,
-                        onOpenTokenDialog = viewModel::openTokenDialog,
-                        onSelectDefaultSource = viewModel::setDefaultSource,
-                        onClearRecentSearches = viewModel::clearRecentSearches,
-                        modifier = contentModifier,
-                    )
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        val goingForward = targetState.ordinal >= initialState.ordinal
+                        val slideOffset = if (goingForward) 1 else -1
+                        (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { slideOffset * (it / 8) } +
+                            fadeIn(tween(240, easing = FastOutSlowInEasing))) togetherWith
+                            (slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -slideOffset * (it / 10) } +
+                                fadeOut(tween(180)))
+                    },
+                    label = "tab_transition",
+                    modifier = contentModifier,
+                ) { activeTab ->
+                    when (activeTab) {
+                        MainTab.HOME -> HomeScreen(
+                            uiState = homeState,
+                            watchHistory = watchHistory,
+                            activeTab = activeHomeTab,
+                            tabFeed = activeTabFeed,
+                            isLoadingTab = isLoadingHomeTab,
+                            tabError = homeTabError,
+                            isRefreshing = isRefreshingHome,
+                            onSelectTab = viewModel::selectHomeTab,
+                            onRefresh = viewModel::refreshHome,
+                            onRetryTab = viewModel::retryActiveHomeTab,
+                            onRetry = viewModel::loadHome,
+                            onItemClick = viewModel::openDetail,
+                            onQuickPlay = { item, s, e -> viewModel.openPlayer(item, s, e) },
+                            onSearchTap = { switchTab(MainTab.SEARCH) },
+                            onViewMore = viewModel::openSectionList,
+                            onOpenTvMode = { modeTransitionTargetTv = true },
+                            onOpenTokenDialog = viewModel::openTokenDialog,
+                            onSaveToken = viewModel::saveTmdbToken,
+                            isSavingToken = isSavingToken,
+                            tokenError = tokenError,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        MainTab.SEARCH -> SearchScreen(
+                            query = searchQuery,
+                            uiState = searchState,
+                            trendingItems = trendingForSearch,
+                            moodBackdrops = moodBackdrops,
+                            onQueryChange = viewModel::onSearchQueryChange,
+                            onSearchSubmit = viewModel::submitSearch,
+                            onMoodClick = { mood ->
+                                viewModel.searchByMood(mood.name, mood.movieGenreId, mood.tvGenreId)
+                            },
+                            onItemClick = viewModel::openDetail,
+                            onLoadMore = viewModel::loadMoreSearchResults,
+                            onOpenTokenDialog = viewModel::openTokenDialog,
+                            onSaveToken = viewModel::saveTmdbToken,
+                            isSavingToken = isSavingToken,
+                            tokenError = tokenError,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        MainTab.WATCHLIST -> WatchlistScreen(
+                            watchlist = watchlist,
+                            watchHistory = watchHistory,
+                            onItemClick = viewModel::openDetail,
+                            onQuickPlay = { item, s, e -> viewModel.openPlayer(item, s, e) },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        MainTab.SETTINGS -> SettingsScreen(
+                            selectedProfileIndex = profileIndex,
+                            themeMode = themeMode,
+                            autoplayNext = autoplayNext,
+                            preferredSourceId = preferredSourceId,
+                            customTokenSaved = customTmdbToken.isNotBlank(),
+                            hasDefaultToken = viewModel.hasDefaultToken,
+                            recentSearchCount = recentSearches.size,
+                            onSelectProfile = viewModel::setProfileIndex,
+                            onSelectThemeMode = viewModel::setThemeMode,
+                            onToggleAutoplay = viewModel::setAutoplayNext,
+                            onOpenTokenDialog = viewModel::openTokenDialog,
+                            onSelectDefaultSource = viewModel::setDefaultSource,
+                            onClearRecentSearches = viewModel::clearRecentSearches,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             }
 
@@ -257,61 +319,117 @@ fun NetflikApp(
                         collapsed = navState.collapsed,
                         onSelectTab = ::switchTab,
                         onExpand = navState::expand,
-                        onQuickSearch = { switchTab(MainTab.SEARCH) },
+                        onQuickNavigate = ::switchTab,
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
             }
         }
 
-        // Full-screen overlay routes (Detail & Player)
-        when (topOverlay) {
-            is AppOverlay.Detail -> {
-                val isSaved = watchlist.any { it.uniqueKey == topOverlay.item.uniqueKey }
-                DetailScreen(
-                    fallbackItem = topOverlay.item,
-                    uiState = detailState,
-                    isSaved = isSaved,
-                    onBack = viewModel::popOverlay,
-                    onRetry = viewModel::retryCurrentDetail,
-                    onToggleSave = viewModel::toggleWatchlist,
-                    onSeasonSelected = viewModel::selectSeason,
-                    onPlayClick = { item, season, ep, imdbId, totalEps ->
-                        viewModel.openPlayer(
-                            item = item,
-                            season = season,
-                            episode = ep,
-                            imdbId = imdbId,
-                            totalEpisodesInSeason = totalEps,
-                        )
-                    },
-                    onRecommendationClick = viewModel::openDetail,
-                    onOpenTokenDialog = viewModel::openTokenDialog,
-                    onSaveToken = viewModel::saveTmdbToken,
-                    isSavingToken = isSavingToken,
-                    tokenError = tokenError,
-                )
+        // Animated full-screen overlay routes (Detail, SectionList & Player)
+        AnimatedContent(
+            targetState = topOverlay,
+            transitionSpec = {
+                when {
+                    targetState is AppOverlay.Player -> {
+                        (scaleIn(initialScale = 0.94f, animationSpec = tween(300, easing = FastOutSlowInEasing)) +
+                            fadeIn(tween(260))) togetherWith fadeOut(tween(200))
+                    }
+                    initialState is AppOverlay.Player && targetState == null -> {
+                        fadeIn(tween(220)) togetherWith
+                            (scaleOut(targetScale = 0.94f, animationSpec = tween(240, easing = FastOutSlowInEasing)) +
+                                fadeOut(tween(200)))
+                    }
+                    targetState != null && initialState == null -> {
+                        (slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it / 4 } +
+                            fadeIn(tween(260))) togetherWith fadeOut(tween(180))
+                    }
+                    targetState == null && initialState != null -> {
+                        fadeIn(tween(200)) togetherWith
+                            (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 4 } +
+                                fadeOut(tween(200)))
+                    }
+                    else -> {
+                        (slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 10 } +
+                            fadeIn(tween(240))) togetherWith
+                            (slideOutVertically(tween(200)) { -it / 12 } + fadeOut(tween(180)))
+                    }
+                }
+            },
+            label = "overlay_transition",
+            modifier = Modifier.fillMaxSize(),
+        ) { overlay ->
+            when (overlay) {
+                is AppOverlay.Detail -> {
+                    val isSaved = watchlist.any { it.uniqueKey == overlay.item.uniqueKey }
+                    DetailScreen(
+                        fallbackItem = overlay.item,
+                        uiState = detailState,
+                        isSaved = isSaved,
+                        onBack = viewModel::popOverlay,
+                        onRetry = viewModel::retryCurrentDetail,
+                        onToggleSave = viewModel::toggleWatchlist,
+                        onSeasonSelected = viewModel::selectSeason,
+                        onPlayClick = { item, season, ep, imdbId, totalEps ->
+                            viewModel.openPlayer(
+                                item = item,
+                                season = season,
+                                episode = ep,
+                                imdbId = imdbId,
+                                totalEpisodesInSeason = totalEps,
+                            )
+                        },
+                        onRecommendationClick = viewModel::openDetail,
+                        onCastClick = viewModel::openPerson,
+                        onOpenTokenDialog = viewModel::openTokenDialog,
+                        onSaveToken = viewModel::saveTmdbToken,
+                        isSavingToken = isSavingToken,
+                        tokenError = tokenError,
+                    )
+                }
+                is AppOverlay.Player -> {
+                    val isSaved = watchlist.any { it.uniqueKey == overlay.args.item.uniqueKey }
+                    PlayerRoute(
+                        args = overlay.args,
+                        isSaved = isSaved,
+                        preferredAudioLang = preferredAudioLang,
+                        preferredSubtitleLang = preferredSubtitleLang,
+                        seasons = playerSeasons,
+                        selectedSeason = playerSelectedSeason,
+                        episodes = playerEpisodes,
+                        isLoadingEpisodes = isLoadingPlayerEpisodes,
+                        onSelectSeason = viewModel::selectPlayerSeason,
+                        onSelectPreferredAudio = viewModel::setPreferredAudioLang,
+                        onSelectPreferredSubtitle = viewModel::setPreferredSubtitleLang,
+                        onBack = viewModel::popOverlay,
+                        onToggleSave = viewModel::toggleWatchlist,
+                        onSourceChanged = viewModel::onPlayerSourceChanged,
+                        onEpisodeChanged = viewModel::onPlayerEpisodeChanged,
+                    )
+                }
+                is AppOverlay.SectionList -> {
+                    SectionListScreen(
+                        title = overlay.title,
+                        items = overlay.items,
+                        onBack = viewModel::popOverlay,
+                        onItemClick = viewModel::openDetail,
+                    )
+                }
+                is AppOverlay.Person -> {
+                    PersonScreen(
+                        member = overlay.member,
+                        uiState = personState,
+                        onBack = viewModel::popOverlay,
+                        onRetry = viewModel::retryCurrentPerson,
+                        onItemClick = viewModel::openDetail,
+                        onOpenTokenDialog = viewModel::openTokenDialog,
+                        onSaveToken = viewModel::saveTmdbToken,
+                        isSavingToken = isSavingToken,
+                        tokenError = tokenError,
+                    )
+                }
+                null -> Unit
             }
-            is AppOverlay.Player -> {
-                val isSaved = watchlist.any { it.uniqueKey == topOverlay.args.item.uniqueKey }
-                PlayerRoute(
-                    args = topOverlay.args,
-                    isSaved = isSaved,
-                    onBack = viewModel::popOverlay,
-                    onToggleSave = viewModel::toggleWatchlist,
-                    onSourceChanged = viewModel::onPlayerSourceChanged,
-                    onEpisodeChanged = viewModel::onPlayerEpisodeChanged,
-                )
-            }
-            is AppOverlay.SectionList -> {
-                SectionListScreen(
-                    title = topOverlay.title,
-                    items = topOverlay.items,
-                    onBack = viewModel::popOverlay,
-                    onItemClick = viewModel::openDetail,
-                )
-            }
-            null -> Unit
         }
 
         if (showTokenDialog) {
@@ -326,10 +444,43 @@ fun NetflikApp(
             )
         }
 
+        // Dedicated Live TV Mode overlay when active
+        if (isTvMode) {
+            TvModeScreen(
+                uiState = tvUiState,
+                favoriteIds = tvFavorites,
+                autoSwitchStreams = tvAutoSwitch,
+                themeMode = themeMode,
+                onRetry = { viewModel.loadTvChannels(forceRefresh = true) },
+                onToggleFavorite = viewModel::toggleTvFavorite,
+                onToggleAutoSwitch = viewModel::setTvAutoSwitch,
+                onSelectThemeMode = viewModel::setThemeMode,
+                onExitTvMode = { modeTransitionTargetTv = false },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
         // Pure-black opening splash where Netflik emerges from inside the red N
         if (showSplash) {
             NetflikSplashScreen(
                 onFinished = { showSplash = false },
+            )
+        }
+
+        // Cutout logo splash when transitioning between Movie Mode and TV Mode
+        val transitionTargetTv = modeTransitionTargetTv
+        if (transitionTargetTv != null) {
+            NetflikSplashScreen(
+                isTvMode = transitionTargetTv,
+                onMidpoint = {
+                    isTvMode = transitionTargetTv
+                    if (transitionTargetTv) {
+                        viewModel.loadTvChannels()
+                    }
+                },
+                onFinished = {
+                    modeTransitionTargetTv = null
+                },
             )
         }
     }

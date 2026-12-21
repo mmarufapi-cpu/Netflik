@@ -1,5 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -104,7 +112,18 @@ fun WatchlistScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        if (activeTab == 0) {
+        AnimatedContent(
+            targetState = activeTab,
+            transitionSpec = {
+                val dir = if (targetState >= initialState) 1 else -1
+                (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { dir * (it / 8) } +
+                    fadeIn(tween(200))) togetherWith
+                    (slideOutHorizontally(tween(180)) { -dir * (it / 10) } + fadeOut(tween(150)))
+            },
+            label = "library_tab_transition",
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) { tab ->
+        if (tab == 0) {
             if (watchlist.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -168,6 +187,7 @@ fun WatchlistScreen(
                     }
                 }
             }
+        }
         }
     }
 }

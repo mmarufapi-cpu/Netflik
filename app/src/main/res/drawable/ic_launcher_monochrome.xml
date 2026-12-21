@@ -4,8 +4,8 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Crisp monochrome N silhouette strictly inside the 66dp adaptive safe zone (x:36..72, y:30..78) -->
+    <!-- Crisp monochrome N silhouette well inside the 66dp adaptive safe zone (x:39..69, y:34..74) -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M36,78 L36,30 L47,30 L61,60 L61,30 L72,30 L72,78 L61,78 L47,48 L47,78 Z" />
+        android:pathData="M39,74 L39,34 L48.5,34 L59.5,58 L59.5,34 L69,34 L69,74 L59.5,74 L48.5,50 L48.5,74 Z" />
 </vector>

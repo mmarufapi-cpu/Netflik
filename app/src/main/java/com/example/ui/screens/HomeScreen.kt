@@ -1,8 +1,18 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,18 +31,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,24 +57,34 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import com.example.R
 import com.example.data.HomeFeedData
+import com.example.data.HomeTab
+import com.example.data.HomeTabFeedData
 import com.example.data.MediaItem
 import com.example.data.WatchHistoryEntry
 import com.example.ui.components.ContinueWatchingCard
@@ -72,6 +94,10 @@ import com.example.ui.components.MediaSectionRow
 import com.example.ui.components.NetflikWordmark
 import com.example.ui.components.TokenMissingState
 import com.example.ui.components.shimmerEffect
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 sealed interface HomeUiState {
     data object Loading : HomeUiState
@@ -80,423 +106,427 @@ sealed interface HomeUiState {
     data class Success(val feed: HomeFeedData) : HomeUiState
 }
 
-data class HomeCategoryOption(
-    val name: String,
-    val movieGenreId: Int,
-    val tvGenreId: Int,
-)
-
-private val homeFilters = listOf("TV Show", "Movies", "Kids")
-
-private val homeCategories = listOf(
-    HomeCategoryOption("Action", movieGenreId = 28, tvGenreId = 10759),
-    HomeCategoryOption("Comedy", movieGenreId = 35, tvGenreId = 35),
-    HomeCategoryOption("Drama", movieGenreId = 18, tvGenreId = 18),
-    HomeCategoryOption("Thriller", movieGenreId = 53, tvGenreId = 9648),
-    HomeCategoryOption("Sci-Fi", movieGenreId = 878, tvGenreId = 10765),
-    HomeCategoryOption("Horror", movieGenreId = 27, tvGenreId = 9648),
-    HomeCategoryOption("Romance", movieGenreId = 10749, tvGenreId = 10749),
-    HomeCategoryOption("Animation", movieGenreId = 16, tvGenreId = 16),
-    HomeCategoryOption("Documentary", movieGenreId = 99, tvGenreId = 99),
-)
-
 @Composable
 fun HomeScreen(
     uiState: HomeUiState,
     watchHistory: List<WatchHistoryEntry>,
-    selectedCategory: String?,
-    categoryItems: List<MediaItem>,
-    isLoadingCategory: Boolean,
-    onSelectCategory: (HomeCategoryOption) -> Unit,
-    onClearCategory: () -> Unit,
+    activeTab: HomeTab,
+    tabFeed: HomeTabFeedData?,
+    isLoadingTab: Boolean,
+    tabError: String?,
+    isRefreshing: Boolean,
+    onSelectTab: (HomeTab) -> Unit,
+    onRefresh: () -> Unit,
+    onRetryTab: () -> Unit,
     onRetry: () -> Unit,
     onItemClick: (MediaItem) -> Unit,
     onQuickPlay: (MediaItem, Int, Int) -> Unit,
     onSearchTap: () -> Unit,
     onViewMore: (String, List<MediaItem>) -> Unit = { _, _ -> },
+    onOpenTvMode: () -> Unit = {},
     onOpenTokenDialog: () -> Unit,
     onSaveToken: (String) -> Unit,
     isSavingToken: Boolean = false,
     tokenError: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    // -1 = All (shows every core row), 0 = TV Show, 1 = Movies, 2 = Kids
-    var activeFilter by remember { mutableIntStateOf(-1) }
+    AnimatedContent(
+        targetState = uiState,
+        contentKey = { it::class },
+        transitionSpec = {
+            fadeIn(tween(300, easing = FastOutSlowInEasing)) togetherWith
+                fadeOut(tween(200, easing = FastOutSlowInEasing))
+        },
+        label = "home_ui_state_transition",
+        modifier = modifier.fillMaxSize(),
+    ) { state ->
+        when (state) {
+            HomeUiState.Loading -> HomeSkeletonView(modifier = Modifier.fillMaxSize())
+            HomeUiState.MissingToken -> TokenMissingState(
+                onRetry = onRetry,
+                onOpenTokenDialog = onOpenTokenDialog,
+                onSaveToken = onSaveToken,
+                isSaving = isSavingToken,
+                tokenError = tokenError,
+                modifier = Modifier.fillMaxSize(),
+            )
+            is HomeUiState.Error -> ErrorStateView(
+                message = state.message,
+                onRetry = onRetry,
+                modifier = Modifier.fillMaxSize(),
+            )
+            is HomeUiState.Success -> {
+                val feed = state.feed
+                val listState = rememberLazyListState()
+                val scope = rememberCoroutineScope()
+                val density = LocalDensity.current
 
-    when (uiState) {
-        HomeUiState.Loading -> HomeSkeletonView(modifier = modifier)
-        HomeUiState.MissingToken -> TokenMissingState(
-            onRetry = onRetry,
-            onOpenTokenDialog = onOpenTokenDialog,
-            onSaveToken = onSaveToken,
-            isSaving = isSavingToken,
-            tokenError = tokenError,
-            modifier = modifier,
-        )
-        is HomeUiState.Error -> ErrorStateView(
-            message = uiState.message,
-            onRetry = onRetry,
-            modifier = modifier,
-        )
-        is HomeUiState.Success -> {
-            val feed = uiState.feed
+                val triggerPx = with(density) { 86.dp.toPx() }
+                val restingPx = with(density) { 64.dp.toPx() }
+                val maxPullPx = with(density) { 165.dp.toPx() }
+                val pullOffset = remember { Animatable(0f) }
 
-            val heroItems = remember(feed, activeFilter, selectedCategory, categoryItems) {
-                val pool = if (selectedCategory != null && categoryItems.isNotEmpty()) {
-                    categoryItems
-                } else when (activeFilter) {
-                    0 -> feed.trendingTv
-                    1 -> feed.trendingMovies
-                    2 -> feed.kidsItems
-                    else -> buildList {
-                        feed.featured?.let(::add)
-                        addAll(feed.trendingMovies)
-                        addAll(feed.trendingTv)
+                // Smoothly hold indicator open while refreshing, then snap back with rubber-band spring
+                LaunchedEffect(isRefreshing) {
+                    if (isRefreshing) {
+                        pullOffset.animateTo(
+                            targetValue = restingPx,
+                            animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+                        )
+                    } else if (pullOffset.value > 0f) {
+                        pullOffset.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.56f, stiffness = 280f),
+                        )
                     }
                 }
-                pool.distinctBy { it.uniqueKey }
-                    .filter { !it.backdropPath.isNullOrBlank() || !it.posterPath.isNullOrBlank() }
-                    .ifEmpty { pool.distinctBy { it.uniqueKey } }
-                    .take(6)
-            }
 
-            val topRatedTv = remember(feed.topRated) { feed.topRated.filter { !it.isMovie } }
-            val topRatedMovies = remember(feed.topRated) { feed.topRated.filter { it.isMovie } }
-            val kidsMovies = remember(feed.kidsItems) { feed.kidsItems.filter { it.isMovie } }
-            val kidsTv = remember(feed.kidsItems) { feed.kidsItems.filter { !it.isMovie } }
-
-            LazyColumn(
-                modifier = modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
-                contentPadding = PaddingValues(bottom = 120.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
-            ) {
-                item(key = "hero") {
-                    NetflikHeroSection(
-                        items = heroItems,
-                        activeFilter = activeFilter,
-                        selectedCategory = selectedCategory,
-                        onFilterSelected = { clicked ->
-                            if (selectedCategory != null) onClearCategory()
-                            activeFilter = if (activeFilter == clicked) -1 else clicked
-                        },
-                        onSelectCategory = { option ->
-                            activeFilter = -1
-                            onSelectCategory(option)
-                        },
-                        onClearCategory = onClearCategory,
-                        onWatchClick = { item -> onQuickPlay(item, 1, 1) },
-                        onDetailsClick = onItemClick,
-                        onSearchTap = onSearchTap,
-                        onOpenTokenDialog = onOpenTokenDialog,
-                    )
+                // Scroll list smoothly back to top when user switches between the 13 tabs
+                LaunchedEffect(activeTab) {
+                    if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                        listState.animateScrollToItem(0)
+                    }
                 }
 
-                // Active Category results displayed directly under Hero
-                if (selectedCategory != null) {
-                    item(key = "active_category_section") {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "$selectedCategory Picks",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                )
-                                Surface(
-                                    onClick = onClearCategory,
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Clear category",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                        Text(
-                                            text = "Clear",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
+                val rubberBandConnection = remember(isRefreshing, triggerPx, maxPullPx) {
+                    object : NestedScrollConnection {
+                        private fun isAtTop(): Boolean =
+                            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+
+                        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                            // Collapse active rubber-band stretch before scrolling the list down
+                            if (available.y < 0f && pullOffset.value > 0f && source == NestedScrollSource.UserInput) {
+                                val consumed = available.y.coerceAtLeast(-pullOffset.value)
+                                val next = (pullOffset.value + consumed).coerceAtLeast(0f)
+                                scope.launch { pullOffset.snapTo(next) }
+                                return Offset(0f, consumed)
                             }
-                            Spacer(modifier = Modifier.height(10.dp))
-                            if (isLoadingCategory) {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 20.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    userScrollEnabled = false,
-                                ) {
-                                    items(4) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(108.dp)
-                                                .height(162.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .shimmerEffect(),
-                                        )
-                                    }
-                                }
-                            } else if (categoryItems.isNotEmpty()) {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 20.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    items(categoryItems, key = { "cat_${it.uniqueKey}" }) { catItem ->
-                                        com.example.ui.components.MediaPosterCard(
-                                            item = catItem,
-                                            onClick = { onItemClick(catItem) },
-                                        )
-                                    }
-                                }
-                            } else {
-                                Text(
-                                    text = "No titles found for $selectedCategory.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 20.dp),
-                                )
+                            return Offset.Zero
+                        }
+
+                        override fun onPostScroll(
+                            consumed: Offset,
+                            available: Offset,
+                            source: NestedScrollSource,
+                        ): Offset {
+                            if (source == NestedScrollSource.UserInput && available.y > 0f && isAtTop() && !isRefreshing) {
+                                val current = pullOffset.value
+                                val resistance = (1f - (current / maxPullPx)).coerceIn(0.16f, 0.62f)
+                                val next = (current + available.y * resistance).coerceIn(0f, maxPullPx)
+                                scope.launch { pullOffset.snapTo(next) }
+                                return Offset(0f, available.y)
                             }
+                            return Offset.Zero
+                        }
+
+                        override suspend fun onPreFling(available: Velocity): Velocity {
+                            val current = pullOffset.value
+                            if (current > 0f) {
+                                if (current >= triggerPx && !isRefreshing) {
+                                    onRefresh()
+                                    pullOffset.animateTo(
+                                        targetValue = restingPx,
+                                        animationSpec = spring(
+                                            dampingRatio = 0.65f,
+                                            stiffness = Spring.StiffnessMediumLow,
+                                        ),
+                                    )
+                                } else if (!isRefreshing) {
+                                    pullOffset.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(
+                                            dampingRatio = 0.56f,
+                                            stiffness = 280f,
+                                        ),
+                                    )
+                                }
+                                return Velocity(0f, available.y)
+                            }
+                            return Velocity.Zero
                         }
                     }
                 }
 
-                // 1. Continue Watching (always included when history exists)
-                val filteredHistory = when (activeFilter) {
-                    0 -> watchHistory.filter { !it.item.isMovie }
-                    1 -> watchHistory.filter { it.item.isMovie }
-                    else -> watchHistory
+                // Strictly matching hero banners for the active tab (zero cross-genre leakage)
+                val heroItems = remember(feed, activeTab, tabFeed) {
+                    if (activeTab == HomeTab.ALL) {
+                        val pool = buildList {
+                            feed.featured?.let(::add)
+                            val max = maxOf(feed.trendingMovies.size, feed.trendingTv.size)
+                            for (i in 0 until max) {
+                                feed.trendingMovies.getOrNull(i)?.let(::add)
+                                feed.trendingTv.getOrNull(i)?.let(::add)
+                            }
+                        }
+                        pool.distinctBy { it.uniqueKey }
+                            .filter { !it.backdropPath.isNullOrBlank() || !it.posterPath.isNullOrBlank() }
+                            .ifEmpty { pool.distinctBy { it.uniqueKey } }
+                            .take(6)
+                    } else {
+                        tabFeed?.heroItems.orEmpty()
+                    }
                 }
-                if (filteredHistory.isNotEmpty()) {
-                    item(key = "continue_watching") {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                text = stringResource(R.string.section_recently_watched),
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.padding(horizontal = 20.dp),
+
+                val filteredHistory = remember(watchHistory, activeTab) {
+                    when (activeTab) {
+                        HomeTab.ALL -> watchHistory
+                        HomeTab.MOVIE -> watchHistory.filter { it.item.isMovie }
+                        HomeTab.TV_SHOW -> watchHistory.filter { !it.item.isMovie }
+                        else -> watchHistory.filter { activeTab.matchesStrict(it.item) }
+                    }
+                }
+
+                val heroFilterKey = remember(activeTab, tabFeed) {
+                    val firstKey = heroItems.firstOrNull()?.uniqueKey.orEmpty()
+                    "${activeTab.name}_${firstKey}_${heroItems.size}"
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .nestedScroll(rubberBandConnection),
+                ) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationY = pullOffset.value * 0.78f
+                            },
+                        contentPadding = PaddingValues(bottom = 120.dp),
+                        verticalArrangement = Arrangement.spacedBy(24.dp),
+                    ) {
+                        item(key = "hero") {
+                            NetflikHeroSection(
+                                items = heroItems,
+                                filterKey = heroFilterKey,
+                                activeTab = activeTab,
+                                isLoadingHero = activeTab != HomeTab.ALL && isLoadingTab && heroItems.isEmpty(),
+                                onTabSelected = onSelectTab,
+                                onWatchClick = { item -> onQuickPlay(item, 1, 1) },
+                                onDetailsClick = onItemClick,
+                                onSearchTap = onSearchTap,
+                                onOpenTvMode = onOpenTvMode,
+                                onOpenTokenDialog = onOpenTokenDialog,
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 20.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                items(filteredHistory, key = { "hist_${it.item.uniqueKey}" }) { entry ->
-                                    ContinueWatchingCard(
-                                        entry = entry,
-                                        onPlayClick = {
-                                            onQuickPlay(entry.item, entry.season, entry.episode)
-                                        },
+                        }
+
+                        // Continue Watching filtered strictly to match active tab
+                        if (filteredHistory.isNotEmpty()) {
+                            item(key = "continue_watching_${activeTab.name}") {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = stringResource(R.string.section_recently_watched),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.padding(horizontal = 20.dp),
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 20.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        items(filteredHistory, key = { "hist_${it.item.uniqueKey}" }) { entry ->
+                                            ContinueWatchingCard(
+                                                entry = entry,
+                                                onPlayClick = {
+                                                    onQuickPlay(entry.item, entry.season, entry.episode)
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (activeTab == HomeTab.ALL) {
+                            if (feed.recommended.isNotEmpty()) {
+                                item(key = "recommendation_row") {
+                                    val title = stringResource(R.string.section_recommendation)
+                                    MediaSectionRow(
+                                        title = title,
+                                        items = feed.recommended,
+                                        onItemClick = onItemClick,
+                                        onViewMore = { onViewMore(title, feed.recommended) },
                                     )
                                 }
                             }
-                        }
-                    }
-                }
 
-                // Filtered views for TV Show / Movies / Kids, and full all-sections default view
-                when (activeFilter) {
-                    0 -> {
-                        if (feed.trendingTv.isNotEmpty()) {
-                            item(key = "f_trending_tv") {
-                                val title = stringResource(R.string.section_trending_tv)
-                                MediaSectionRow(
-                                    title = title,
-                                    items = feed.trendingTv,
-                                    onItemClick = onItemClick,
-                                    onViewMore = { onViewMore(title, feed.trendingTv) },
+                            if (feed.topRated.isNotEmpty()) {
+                                item(key = "top_rated") {
+                                    val title = stringResource(R.string.section_top_rated)
+                                    MediaSectionRow(
+                                        title = title,
+                                        items = feed.topRated,
+                                        onItemClick = onItemClick,
+                                        onViewMore = { onViewMore(title, feed.topRated) },
+                                    )
+                                }
+                            }
+
+                            if (feed.trendingMovies.isNotEmpty()) {
+                                item(key = "trending_movies") {
+                                    val title = stringResource(R.string.section_trending_movies)
+                                    MediaSectionRow(
+                                        title = title,
+                                        items = feed.trendingMovies,
+                                        onItemClick = onItemClick,
+                                        onViewMore = { onViewMore(title, feed.trendingMovies) },
+                                    )
+                                }
+                            }
+
+                            if (feed.trendingTv.isNotEmpty()) {
+                                item(key = "trending_tv") {
+                                    val title = stringResource(R.string.section_trending_tv)
+                                    MediaSectionRow(
+                                        title = title,
+                                        items = feed.trendingTv,
+                                        onItemClick = onItemClick,
+                                        onViewMore = { onViewMore(title, feed.trendingTv) },
+                                    )
+                                }
+                            }
+
+                            if (feed.kidsItems.isNotEmpty()) {
+                                item(key = "kids_row") {
+                                    val title = "Kids & Family"
+                                    MediaSectionRow(
+                                        title = title,
+                                        items = feed.kidsItems,
+                                        onItemClick = onItemClick,
+                                        onViewMore = { onViewMore(title, feed.kidsItems) },
+                                    )
+                                }
+                            }
+                        } else if (isLoadingTab && tabFeed == null) {
+                            items(3, key = { "tab_skeleton_$it" }) {
+                                TabSectionShimmerRow()
+                            }
+                        } else if (!tabError.isNullOrBlank() && tabFeed == null) {
+                            item(key = "tab_error") {
+                                TabErrorCard(
+                                    message = tabError,
+                                    onRetry = onRetryTab,
                                 )
                             }
-                        }
-                        if (topRatedTv.isNotEmpty()) {
-                            item(key = "f_top_tv") {
-                                val title = "Top Rated TV Shows"
+                        } else if (tabFeed != null && tabFeed.sections.isNotEmpty()) {
+                            items(
+                                items = tabFeed.sections,
+                                key = { section -> "sec_${section.key}" },
+                            ) { section ->
                                 MediaSectionRow(
-                                    title = title,
-                                    items = topRatedTv,
+                                    title = section.title,
+                                    items = section.items,
                                     onItemClick = onItemClick,
-                                    onViewMore = { onViewMore(title, topRatedTv) },
+                                    onViewMore = { onViewMore(section.title, section.items) },
+                                    showTypeBadge = section.showTypeBadge,
                                 )
                             }
-                        }
-                        if (kidsTv.isNotEmpty()) {
-                            item(key = "f_kids_tv") {
-                                val title = "Kids & Animated TV"
-                                MediaSectionRow(
-                                    title = title,
-                                    items = kidsTv,
-                                    onItemClick = onItemClick,
-                                    onViewMore = { onViewMore(title, kidsTv) },
-                                )
-                            }
-                        }
-                        val tvRecs = feed.recommended.filter { !it.isMovie }.ifEmpty { feed.recommended }
-                        if (tvRecs.isNotEmpty()) {
-                            item(key = "f_rec_tv") {
-                                val title = stringResource(R.string.section_recommendation)
-                                MediaSectionRow(
-                                    title = title,
-                                    items = tvRecs,
-                                    onItemClick = onItemClick,
-                                    onViewMore = { onViewMore(title, tvRecs) },
-                                )
-                            }
-                        }
-                    }
-                    1 -> {
-                        if (feed.trendingMovies.isNotEmpty()) {
-                            item(key = "f_trending_movies") {
-                                val title = stringResource(R.string.section_trending_movies)
-                                MediaSectionRow(
-                                    title = title,
-                                    items = feed.trendingMovies,
-                                    onItemClick = onItemClick,
-                                    onViewMore = { onViewMore(title, feed.trendingMovies) },
-                                )
-                            }
-                        }
-                        if (topRatedMovies.isNotEmpty()) {
-                            item(key = "f_top_movies") {
-                                val title = "Top Rated Movies"
-                                MediaSectionRow(
-                                    title = title,
-                                    items = topRatedMovies,
-                                    onItemClick = onItemClick,
-                                    onViewMore = { onViewMore(title, topRatedMovies) },
-                                )
-                            }
-                        }
-                        val movieRecs = feed.recommended.filter { it.isMovie }.ifEmpty { feed.recommended }
-                        if (movieRecs.isNotEmpty()) {
-                            item(key = "f_rec_movies") {
-                                val title = stringResource(R.string.section_recommendation)
-                                MediaSectionRow(
-                                    title = title,
-                                    items = movieRecs,
-                                    onItemClick = onItemClick,
-                                    onViewMore = { onViewMore(title, movieRecs) },
-                                )
-                            }
-                        }
-                        if (kidsMovies.isNotEmpty()) {
-                            item(key = "f_kids_movies") {
-                                val title = "Family Films"
-                                MediaSectionRow(
-                                    title = title,
-                                    items = kidsMovies,
-                                    onItemClick = onItemClick,
-                                    onViewMore = { onViewMore(title, kidsMovies) },
-                                )
-                            }
-                        }
-                    }
-                    2 -> {
-                        if (feed.kidsItems.isNotEmpty()) {
-                            item(key = "f_kids_all") {
-                                val title = "Kids & Family"
-                                MediaSectionRow(
-                                    title = title,
-                                    items = feed.kidsItems,
-                                    onItemClick = onItemClick,
-                                    onViewMore = { onViewMore(title, feed.kidsItems) },
-                                )
-                            }
-                        }
-                        if (kidsMovies.isNotEmpty()) {
-                            item(key = "f_kids_films") {
-                                val title = "Animated Movies"
-                                MediaSectionRow(
-                                    title = title,
-                                    items = kidsMovies,
-                                    onItemClick = onItemClick,
-                                    onViewMore = { onViewMore(title, kidsMovies) },
-                                )
-                            }
-                        }
-                        if (kidsTv.isNotEmpty()) {
-                            item(key = "f_kids_shows") {
-                                val title = "Kids TV Shows"
-                                MediaSectionRow(
-                                    title = title,
-                                    items = kidsTv,
-                                    onItemClick = onItemClick,
-                                    onViewMore = { onViewMore(title, kidsTv) },
-                                )
+                        } else {
+                            item(key = "tab_empty") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 24.dp, vertical = 32.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.home_tab_empty, activeTab.label),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Surface(
+                                        onClick = onRetryTab,
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Refresh,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.action_retry),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                    else -> {
-                        // Default Home: ALL requested sections always visible & clean
-                        if (feed.recommended.isNotEmpty()) {
-                            item(key = "recommendation_row") {
-                                val title = stringResource(R.string.section_recommendation)
-                                MediaSectionRow(
-                                    title = title,
-                                    items = feed.recommended,
-                                    onItemClick = onItemClick,
-                                    onViewMore = { onViewMore(title, feed.recommended) },
-                                )
-                            }
-                        }
 
-                        if (feed.topRated.isNotEmpty()) {
-                            item(key = "top_rated") {
-                                val title = stringResource(R.string.section_top_rated)
-                                MediaSectionRow(
-                                    title = title,
-                                    items = feed.topRated,
-                                    onItemClick = onItemClick,
-                                    onViewMore = { onViewMore(title, feed.topRated) },
-                                )
-                            }
+                    // Rubber-band floating refresh pill indicator
+                    val indicatorProgress = (pullOffset.value / triggerPx).coerceIn(0f, 1.3f)
+                    if (pullOffset.value > 2f || isRefreshing) {
+                        val ready = pullOffset.value >= triggerPx
+                        val statusLabel = when {
+                            isRefreshing -> stringResource(R.string.home_refreshing)
+                            ready -> stringResource(R.string.home_release_refresh)
+                            else -> stringResource(R.string.home_pull_refresh)
                         }
-
-                        if (feed.trendingMovies.isNotEmpty()) {
-                            item(key = "trending_movies") {
-                                val title = stringResource(R.string.section_trending_movies)
-                                MediaSectionRow(
-                                    title = title,
-                                    items = feed.trendingMovies,
-                                    onItemClick = onItemClick,
-                                    onViewMore = { onViewMore(title, feed.trendingMovies) },
-                                )
-                            }
-                        }
-
-                        if (feed.trendingTv.isNotEmpty()) {
-                            item(key = "trending_tv") {
-                                val title = stringResource(R.string.section_trending_tv)
-                                MediaSectionRow(
-                                    title = title,
-                                    items = feed.trendingTv,
-                                    onItemClick = onItemClick,
-                                    onViewMore = { onViewMore(title, feed.trendingTv) },
-                                )
-                            }
-                        }
-
-                        if (feed.kidsItems.isNotEmpty()) {
-                            item(key = "kids_row") {
-                                val title = "Kids & Family"
-                                MediaSectionRow(
-                                    title = title,
-                                    items = feed.kidsItems,
-                                    onItemClick = onItemClick,
-                                    onViewMore = { onViewMore(title, feed.kidsItems) },
-                                )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(top = 6.dp)
+                                .graphicsLayer {
+                                    alpha = indicatorProgress.coerceIn(0f, 1f)
+                                    translationY = (pullOffset.value * 0.42f - 18f).coerceAtLeast(-20f)
+                                    val s = 0.85f + 0.15f * indicatorProgress.coerceIn(0f, 1f)
+                                    scaleX = s
+                                    scaleY = s
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(24.dp),
+                                color = Color(0xE6141418),
+                                tonalElevation = 6.dp,
+                                shadowElevation = 8.dp,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (isRefreshing) {
+                                        CircularProgressIndicator(
+                                            color = MaterialTheme.colorScheme.primary,
+                                            strokeWidth = 2.2.dp,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ArrowDownward,
+                                            contentDescription = null,
+                                            tint = if (ready) MaterialTheme.colorScheme.primary else Color.White,
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .graphicsLayer {
+                                                    rotationZ = (indicatorProgress.coerceIn(0f, 1f)) * 180f
+                                                },
+                                        )
+                                    }
+                                    Text(
+                                        text = statusLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
                             }
                         }
                     }
@@ -507,89 +537,269 @@ fun HomeScreen(
 }
 
 @Composable
-private fun NetflikHeroSection(
-    items: List<MediaItem>,
-    activeFilter: Int,
-    selectedCategory: String?,
-    onFilterSelected: (Int) -> Unit,
-    onSelectCategory: (HomeCategoryOption) -> Unit,
-    onClearCategory: () -> Unit,
-    onWatchClick: (MediaItem) -> Unit,
-    onDetailsClick: (MediaItem) -> Unit,
-    onSearchTap: () -> Unit,
-    onOpenTokenDialog: () -> Unit,
-) {
-    var categoriesExpanded by remember { mutableStateOf(false) }
-    val pageCount = items.size.coerceAtLeast(1)
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { pageCount })
-
-    // Reset to first slide when filter/category list changes
-    val listKey = remember(items) { items.joinToString(",") { it.uniqueKey } }
-    LaunchedEffect(listKey) {
-        if (pagerState.currentPage != 0) {
-            pagerState.scrollToPage(0)
-        }
-    }
-
-    // Auto-rotate hero banners every 4.5 seconds (pauses while user is dragging)
-    LaunchedEffect(listKey, pagerState.isScrollInProgress) {
-        if (items.size > 1 && !pagerState.isScrollInProgress) {
-            while (true) {
-                delay(4500L)
-                val nextPage = (pagerState.currentPage + 1) % items.size
-                pagerState.animateScrollToPage(
-                    page = nextPage,
-                    animationSpec = tween(durationMillis = 650),
+private fun TabSectionShimmerRow() {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 20.dp)
+                .width(170.dp)
+                .height(20.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .shimmerEffect(),
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            userScrollEnabled = false,
+        ) {
+            items(4) {
+                Box(
+                    modifier = Modifier
+                        .width(108.dp)
+                        .height(162.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .shimmerEffect(),
                 )
             }
         }
     }
+}
 
-    val currentItem = items.getOrNull(pagerState.currentPage.coerceIn(0, (items.size - 1).coerceAtLeast(0)))
-    val heroLabel = remember(currentItem, activeFilter, selectedCategory) {
-        if (currentItem == null) "" else when {
-            selectedCategory != null -> "${selectedCategory.uppercase()} • ★ ${currentItem.formattedRating}"
-            activeFilter == 2 -> "KIDS & FAMILY • ${if (currentItem.isMovie) "FILM" else "SERIES"}"
-            !currentItem.isMovie -> "SERIES • ★ ${currentItem.formattedRating}"
-            else -> "FILM • ★ ${currentItem.formattedRating}"
+@Composable
+private fun TabErrorCard(
+    message: String,
+    onRetry: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+            )
+            Surface(
+                onClick = onRetry,
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+            ) {
+                Text(
+                    text = stringResource(R.string.action_retry),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NetflikHeroSection(
+    items: List<MediaItem>,
+    filterKey: String,
+    activeTab: HomeTab,
+    isLoadingHero: Boolean,
+    onTabSelected: (HomeTab) -> Unit,
+    onWatchClick: (MediaItem) -> Unit,
+    onDetailsClick: (MediaItem) -> Unit,
+    onSearchTap: () -> Unit,
+    onOpenTvMode: () -> Unit,
+    onOpenTokenDialog: () -> Unit,
+) {
+    val tabsListState = rememberLazyListState()
+    var activeHeroItem by remember(filterKey, items) { mutableStateOf(items.firstOrNull()) }
+    var activeHeroIndex by remember(filterKey, items.size) { mutableIntStateOf(0) }
+    var pendingDotJump by remember(filterKey, items.size) { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    LaunchedEffect(activeTab) {
+        runCatching {
+            tabsListState.animateScrollToItem(activeTab.ordinal)
         }
     }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(500.dp)
+            .height(512.dp)
+            .clipToBounds()
             .background(Color(0xFF1A1A1A))
-            .clickable(enabled = currentItem != null) { currentItem?.let(onDetailsClick) },
+            .clickable(enabled = activeHeroItem != null) { activeHeroItem?.let(onDetailsClick) },
     ) {
-        if (items.isNotEmpty()) {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-            ) { page ->
-                val pageItem = items[page]
-                SubcomposeAsyncImage(
-                    model = pageItem.backdropUrl ?: pageItem.posterUrl,
-                    contentDescription = pageItem.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+        // Crossfade between strictly filtered banner carousels per tab
+        AnimatedContent(
+            targetState = Triple(filterKey, items, isLoadingHero),
+            contentKey = { (key, list, loading) -> "${key}_${loading}_${list.firstOrNull()?.uniqueKey.orEmpty()}_${list.size}" },
+            transitionSpec = {
+                fadeIn(tween(360, easing = FastOutSlowInEasing)) togetherWith
+                    fadeOut(tween(240, easing = FastOutSlowInEasing))
+            },
+            label = "hero_filter_transition",
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds(),
+        ) { (key, slideItems, loading) ->
+            if (loading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .shimmerEffect(),
                 )
+            } else {
+                val realCount = slideItems.size
+                val isInfinite = realCount > 1
+                val startPage = remember(key, realCount) {
+                    if (isInfinite) {
+                        val mid = Int.MAX_VALUE / 2
+                        mid - (mid % realCount)
+                    } else {
+                        0
+                    }
+                }
+                val pagerState = rememberPagerState(
+                    initialPage = startPage,
+                    pageCount = { if (isInfinite) Int.MAX_VALUE else 1 },
+                )
+                val realCurrentIndex = if (realCount > 0) {
+                    ((pagerState.currentPage % realCount) + realCount) % realCount
+                } else {
+                    0
+                }
+
+                LaunchedEffect(key, slideItems, realCurrentIndex) {
+                    activeHeroIndex = realCurrentIndex
+                    activeHeroItem = slideItems.getOrNull(realCurrentIndex)
+                }
+
+                LaunchedEffect(pendingDotJump) {
+                    val target = pendingDotJump?.second ?: return@LaunchedEffect
+                    if (realCount > 1) {
+                        val delta = target - realCurrentIndex
+                        if (delta != 0) {
+                            runCatching {
+                                pagerState.animateScrollToPage(
+                                    page = pagerState.currentPage + delta,
+                                    animationSpec = tween(420, easing = FastOutSlowInEasing),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Infinite automatic rotation every 3.5 seconds
+                LaunchedEffect(key, realCount) {
+                    if (realCount > 1) {
+                        while (true) {
+                            delay(3500L)
+                            if (!pagerState.isScrollInProgress) {
+                                try {
+                                    pagerState.animateScrollToPage(
+                                        page = pagerState.currentPage + 1,
+                                        animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing),
+                                    )
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (_: Exception) {
+                                    // Ignore transient layout interruption and continue looping
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds(),
+                ) {
+                    if (slideItems.isNotEmpty()) {
+                        HorizontalPager(
+                            state = pagerState,
+                            beyondViewportPageCount = 1,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clipToBounds(),
+                        ) { virtualPage ->
+                            val realIndex = ((virtualPage % realCount) + realCount) % realCount
+                            val pageItem = slideItems[realIndex]
+                            val offset = ((pagerState.currentPage - virtualPage) + pagerState.currentPageOffsetFraction)
+                                .let(::abs)
+                                .coerceIn(0f, 1f)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clipToBounds(),
+                            ) {
+                                SubcomposeAsyncImage(
+                                    model = pageItem.backdropUrl ?: pageItem.posterUrl,
+                                    contentDescription = pageItem.title,
+                                    contentScale = ContentScale.Crop,
+                                    loading = {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .shimmerEffect(),
+                                        )
+                                    },
+                                    error = {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Color(0xFF1F1F24)),
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            val s = 1f + (offset * 0.05f)
+                                            scaleX = s
+                                            scaleY = s
+                                            alpha = 1f - (offset * 0.32f)
+                                            clip = true
+                                        },
+                                )
+                            }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFF141418)),
+                        )
+                    }
+                }
             }
         }
 
-        // Top dark scrim keeps white Netflik wordmark & icons readable in both themes
+        // Top dark scrim keeps wordmark, icons, 13-tab strip & TV Mode pill legible on all backdrops
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(170.dp)
+                .height(198.dp)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color.Black.copy(alpha = 0.80f), Color.Transparent)
+                        colors = listOf(Color.Black.copy(alpha = 0.86f), Color.Black.copy(alpha = 0.36f), Color.Transparent)
                     )
                 )
         )
 
-        // Bottom dark scrim for clean title + Watch Now pill legibility
+        // Bottom dark scrim for title + Watch Now pill legibility
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -614,7 +824,7 @@ private fun NetflikHeroSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -644,207 +854,238 @@ private fun NetflikHeroSection(
                 }
             }
 
-            // Working filter row: TV Show / Movies / Kids + real Categories dropdown
+            // Scrollable exact 13-tab strict filter strip tucked tightly beneath the wordmark
+            LazyRow(
+                state = tabsListState,
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                items(
+                    items = HomeTab.entries,
+                    key = { "hometab_${it.name}" },
+                ) { tab ->
+                    val selected = activeTab == tab
+                    val textColor by animateColorAsState(
+                        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.9f),
+                        animationSpec = tween(220),
+                        label = "tab_text_color",
+                    )
+                    val indicatorWidth by animateDpAsState(
+                        targetValue = if (selected) 26.dp else 0.dp,
+                        animationSpec = tween(240, easing = FastOutSlowInEasing),
+                        label = "tab_indicator_width",
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onTabSelected(tab) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("home_tab_${tab.name.lowercase()}"),
+                    ) {
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = textColor,
+                            maxLines = 1,
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(indicatorWidth)
+                                .height(2.5.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
+                                ),
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            // Compact TV Mode entry button directly underneath the category strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.Start,
             ) {
-                homeFilters.forEachIndexed { index, label ->
-                    val selected = selectedCategory == null && activeFilter == index
-                    val textColor by animateColorAsState(
-                        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.White,
-                        label = "filter_color",
-                    )
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { onFilterSelected(index) }
-                            .padding(horizontal = 4.dp, vertical = 6.dp)
-                            .testTag("home_filter_$index"),
+                Surface(
+                    onClick = onOpenTvMode,
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.Black.copy(alpha = 0.56f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                    modifier = Modifier.testTag("home_tv_mode_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = textColor,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
                         Box(
                             modifier = Modifier
-                                .width(34.dp)
-                                .height(2.dp)
-                                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent),
-                        )
-                    }
-                }
-
-                Box {
-                    val catActive = selectedCategory != null
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { categoriesExpanded = true }
-                            .padding(horizontal = 4.dp, vertical = 6.dp)
-                            .testTag("home_categories_button"),
-                    ) {
-                        Text(
-                            text = selectedCategory ?: "Categories",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (catActive) MaterialTheme.colorScheme.primary else Color.White,
-                            maxLines = 1,
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
                         )
                         Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            imageVector = Icons.Rounded.LiveTv,
                             contentDescription = null,
-                            tint = if (catActive) MaterialTheme.colorScheme.primary else Color.White,
-                            modifier = Modifier.size(18.dp),
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
                         )
-                    }
-
-                    DropdownMenu(
-                        expanded = categoriesExpanded,
-                        onDismissRequest = { categoriesExpanded = false },
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "All",
-                                    color = if (selectedCategory == null) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    fontWeight = if (selectedCategory == null) FontWeight.Bold else FontWeight.Normal,
-                                )
-                            },
-                            onClick = {
-                                categoriesExpanded = false
-                                onClearCategory()
-                            },
+                        Text(
+                            text = stringResource(R.string.tv_mode_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
                         )
-                        homeCategories.forEach { cat ->
-                            val isSelected = selectedCategory == cat.name
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = cat.name,
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    )
-                                },
-                                onClick = {
-                                    categoriesExpanded = false
-                                    onSelectCategory(cat)
-                                },
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.8f),
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 }
             }
         }
 
-        // Centered Hero title, concise meta label, Watch Now pill, and pagination dots
+        // Centered animated Hero title, meta label, and Watch Now pill
+        val currentItem = activeHeroItem
+        val heroLabel = remember(currentItem, activeTab) {
+            if (currentItem == null) "" else when (activeTab) {
+                HomeTab.ALL -> if (!currentItem.isMovie) {
+                    "SERIES • ★ ${currentItem.formattedRating}"
+                } else {
+                    "FILM • ★ ${currentItem.formattedRating}"
+                }
+                HomeTab.MOVIE -> "MOVIE • ★ ${currentItem.formattedRating}"
+                HomeTab.TV_SHOW -> "TV SHOW • ★ ${currentItem.formattedRating}"
+                HomeTab.KIDS -> "KIDS & FAMILY • ${if (currentItem.isMovie) "MOVIE" else "SERIES"}"
+                else -> "${activeTab.label.uppercase()} • ${if (currentItem.isMovie) "MOVIE" else "SERIES"} • ★ ${currentItem.formattedRating}"
+            }
+        }
+
         if (currentItem != null) {
-            Column(
+            AnimatedContent(
+                targetState = currentItem to heroLabel,
+                transitionSpec = {
+                    (fadeIn(tween(340, easing = FastOutSlowInEasing)) +
+                        slideInVertically(tween(340, easing = FastOutSlowInEasing)) { it / 4 }) togetherWith
+                        (fadeOut(tween(220)) + slideOutVertically(tween(220)) { -it / 6 })
+                },
+                label = "hero_caption_anim",
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = currentItem.title,
-                    style = MaterialTheme.typography.displayLarge,
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                Text(
-                    text = heroLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.White.copy(alpha = 0.82f),
-                    letterSpacing = 1.1.sp,
-                )
-
-                Spacer(modifier = Modifier.height(2.dp))
-
+                    .padding(start = 24.dp, end = 24.dp, bottom = 46.dp),
+            ) { (displayItem, displayLabel) ->
                 Column(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(24.dp))
-                        .clickable { onWatchClick(currentItem) }
-                        .testTag("hero_watch_button"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(start = 6.dp, end = 22.dp, top = 6.dp, bottom = 6.dp),
+                    Text(
+                        text = displayItem.title,
+                        style = MaterialTheme.typography.displayLarge,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    Text(
+                        text = displayLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White.copy(alpha = 0.84f),
+                        letterSpacing = 1.1.sp,
+                    )
+
+                    Spacer(modifier = Modifier.height(2.dp))
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .clickable { onWatchClick(displayItem) }
+                            .testTag("hero_watch_button"),
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(34.dp),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 6.dp, end = 22.dp, top = 6.dp, bottom = 6.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.padding(7.dp),
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.padding(7.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = stringResource(R.string.action_watch_now),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White,
                             )
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = stringResource(R.string.action_watch_now),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White,
+                        HorizontalDivider(
+                            modifier = Modifier.width(164.dp),
+                            thickness = 1.dp,
+                            color = Color.White.copy(alpha = 0.25f),
                         )
                     }
-                    HorizontalDivider(
-                        modifier = Modifier.width(164.dp),
-                        thickness = 1.dp,
-                        color = Color.White.copy(alpha = 0.25f),
-                    )
                 }
+            }
+        }
 
-                // Minimal pagination indicator dots
-                if (items.size > 1) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(top = 4.dp),
+        // Crisp clickable pagination dots rendered ABOVE the bottom scrim & strictly inside clipped hero bounds
+        if (items.size > 1) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 16.dp),
+            ) {
+                repeat(items.size) { idx ->
+                    val isActive = activeHeroIndex == idx
+                    val dotWidth by animateDpAsState(
+                        targetValue = if (isActive) 22.dp else 6.dp,
+                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                        label = "hero_dot_width",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clickable {
+                                val nextTick = (pendingDotJump?.first ?: 0) + 1
+                                pendingDotJump = nextTick to idx
+                            }
+                            .padding(vertical = 6.dp, horizontal = 2.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        repeat(items.size) { idx ->
-                            val isActive = pagerState.currentPage == idx
-                            val dotWidth by animateDpAsState(
-                                targetValue = if (isActive) 20.dp else 6.dp,
-                                animationSpec = tween(260),
-                                label = "hero_dot_width",
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(dotWidth)
-                                    .height(5.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(
-                                        if (isActive) MaterialTheme.colorScheme.primary
-                                        else Color.White.copy(alpha = 0.42f)
-                                    ),
-                            )
-                        }
+                        Box(
+                            modifier = Modifier
+                                .width(dotWidth)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(
+                                    if (isActive) MaterialTheme.colorScheme.primary
+                                    else Color.White.copy(alpha = 0.50f)
+                                ),
+                        )
                     }
                 }
             }

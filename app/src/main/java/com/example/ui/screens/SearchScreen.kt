@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,16 +23,21 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,6 +47,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,7 +80,13 @@ sealed interface SearchUiState {
     data class Success(
         val results: List<MediaItem>,
         val usedFuzzyFallback: Boolean = false,
+        val usedSmartDiscovery: Boolean = false,
+        val smartLabel: String? = null,
+        val isEmptyWithSuggestions: Boolean = false,
         val searchedQuery: String = "",
+        val currentPage: Int = 1,
+        val hasMorePages: Boolean = false,
+        val isLoadingMore: Boolean = false,
     ) : SearchUiState
 }
 
@@ -99,6 +118,7 @@ fun SearchScreen(
     onSearchSubmit: (String) -> Unit,
     onMoodClick: (MoodCategory) -> Unit,
     onItemClick: (MediaItem) -> Unit,
+    onLoadMore: () -> Unit = {},
     onOpenTokenDialog: () -> Unit,
     onSaveToken: (String) -> Unit,
     isSavingToken: Boolean = false,
@@ -178,7 +198,25 @@ fun SearchScreen(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        when (uiState) {
+        AnimatedContent(
+            targetState = uiState,
+            contentKey = { state ->
+                when (state) {
+                    SearchUiState.Idle -> "idle"
+                    SearchUiState.Loading -> "loading"
+                    SearchUiState.MissingToken -> "missing"
+                    is SearchUiState.Error -> "error"
+                    is SearchUiState.Success -> "success_${state.searchedQuery}"
+                }
+            },
+            transitionSpec = {
+                fadeIn(tween(240, easing = FastOutSlowInEasing)) togetherWith
+                    fadeOut(tween(170))
+            },
+            label = "search_state_transition",
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) { state ->
+        when (state) {
             SearchUiState.Idle -> {
                 LazyColumn(
                     contentPadding = PaddingValues(bottom = 120.dp),
@@ -225,6 +263,13 @@ fun SearchScreen(
                                                                 modifier = Modifier
                                                                     .fillMaxSize()
                                                                     .shimmerEffect(),
+                                                            )
+                                                        },
+                                                        error = {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxSize()
+                                                                    .background(mood.bgColor),
                                                             )
                                                         },
                                                         modifier = Modifier.fillMaxSize(),
@@ -336,66 +381,184 @@ fun SearchScreen(
                 tokenError = tokenError,
             )
             is SearchUiState.Error -> ErrorStateView(
-                message = uiState.message,
+                message = state.message,
                 onRetry = { onSearchSubmit(query) },
             )
             is SearchUiState.Success -> {
-                val results = uiState.results
-                if (uiState.usedFuzzyFallback && uiState.searchedQuery.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 10.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.search_closest_match, uiState.searchedQuery),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
+                val results = state.results
+                val gridState = rememberLazyGridState()
+
+                LaunchedEffect(gridState, state.hasMorePages, state.isLoadingMore, results.size) {
+                    if (!state.hasMorePages || state.isLoadingMore || results.isEmpty()) return@LaunchedEffect
+                    snapshotFlow {
+                        val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                        val total = gridState.layoutInfo.totalItemsCount
+                        lastVisible to total
+                    }.collect { (lastVisible, total) ->
+                        if (total > 0 && lastVisible >= total - 6) {
+                            onLoadMore()
+                        }
                     }
                 }
-                Text(
-                    text = "${results.size} ${if (results.size == 1) "result" else "results"}",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(10.dp))
 
-                if (results.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 48.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.search_no_results),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(bottom = 120.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        items(results, key = { it.uniqueKey }) { item ->
-                            MediaGridCard(
-                                item = item,
-                                onClick = { onItemClick(item) },
-                                showMetaLine = false,
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (state.isEmptyWithSuggestions) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 14.dp)
+                                .testTag("search_no_results_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SearchOff,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.search_no_results),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.search_no_results_sub, state.searchedQuery),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    } else if (state.usedSmartDiscovery && !state.smartLabel.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp)
+                                .testTag("search_smart_match_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.search_smart_match, state.smartLabel),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    } else if (state.usedFuzzyFallback && state.searchedQuery.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.search_closest_match, state.searchedQuery),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             )
+                        }
+                    }
+
+                    Text(
+                        text = if (state.isEmptyWithSuggestions) {
+                            stringResource(R.string.search_suggestions_header)
+                        } else {
+                            val suffix = if (state.hasMorePages) "+" else ""
+                            "${results.size}$suffix ${if (results.size == 1) "result" else "results"}"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (state.isEmptyWithSuggestions) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (state.isEmptyWithSuggestions) {
+                            MaterialTheme.colorScheme.onBackground
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    if (results.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.search_no_results),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(3),
+                            contentPadding = PaddingValues(bottom = 120.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("search_results_grid"),
+                        ) {
+                            items(results, key = { it.uniqueKey }) { item ->
+                                MediaGridCard(
+                                    item = item,
+                                    onClick = { onItemClick(item) },
+                                    showMetaLine = false,
+                                )
+                            }
+
+                            if (state.isLoadingMore) {
+                                item(
+                                    key = "search_loading_more_footer",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 18.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = MaterialTheme.colorScheme.primary,
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .testTag("search_load_more_spinner"),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
+        }
         }
     }
 }

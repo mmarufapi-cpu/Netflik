@@ -39,6 +39,8 @@ import kotlinx.coroutines.launch
 fun NetflikSplashScreen(
     onFinished: () -> Unit,
     modifier: Modifier = Modifier,
+    isTvMode: Boolean = false,
+    onMidpoint: (() -> Unit)? = null,
 ) {
     val nScale = remember { Animatable(0.62f) }
     val nAlpha = remember { Animatable(0f) }
@@ -46,25 +48,28 @@ fun NetflikSplashScreen(
     val zoomExit = remember { Animatable(1f) }
     val splashAlpha = remember { Animatable(1f) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isTvMode) {
         launch {
-            nAlpha.animateTo(1f, tween(durationMillis = 440, delayMillis = 100))
+            nAlpha.animateTo(1f, tween(durationMillis = 360, delayMillis = 60))
         }
         launch {
-            nScale.animateTo(1.0f, tween(durationMillis = 680, delayMillis = 100, easing = FastOutSlowInEasing))
+            nScale.animateTo(1.0f, tween(durationMillis = 560, delayMillis = 60, easing = FastOutSlowInEasing))
         }
 
-        delay(780)
+        delay(560)
 
-        wordmarkReveal.animateTo(1f, tween(durationMillis = 540, easing = FastOutSlowInEasing))
+        wordmarkReveal.animateTo(1f, tween(durationMillis = 480, easing = FastOutSlowInEasing))
 
-        delay(420)
+        // Switch underlying mode behind the solid black splash right at full reveal
+        onMidpoint?.invoke()
+
+        delay(340)
 
         launch {
-            zoomExit.animateTo(3.4f, tween(durationMillis = 520, easing = FastOutSlowInEasing))
+            zoomExit.animateTo(3.4f, tween(durationMillis = 460, easing = FastOutSlowInEasing))
         }
-        delay(120)
-        splashAlpha.animateTo(0f, tween(durationMillis = 380, easing = FastOutSlowInEasing))
+        delay(100)
+        splashAlpha.animateTo(0f, tween(durationMillis = 340, easing = FastOutSlowInEasing))
         onFinished()
     }
 
@@ -76,7 +81,10 @@ fun NetflikSplashScreen(
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
-                onClick = onFinished,
+                onClick = {
+                    onMidpoint?.invoke()
+                    onFinished()
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -93,7 +101,7 @@ fun NetflikSplashScreen(
         ) {
             Image(
                 painter = painterResource(id = R.drawable.logo_netflik_n),
-                contentDescription = "Netflik",
+                contentDescription = if (isTvMode) "Netflik TV" else "Netflik",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .height(92.dp)
@@ -103,7 +111,7 @@ fun NetflikSplashScreen(
 
             Box(
                 modifier = Modifier
-                    .widthIn(max = 200.dp)
+                    .widthIn(max = if (isTvMode) 220.dp else 200.dp)
                     .clipToBounds()
                     .graphicsLayer {
                         val p = wordmarkReveal.value
@@ -114,13 +122,15 @@ fun NetflikSplashScreen(
             ) {
                 if (wordmarkReveal.value > 0.01f) {
                     Image(
-                        painter = painterResource(id = R.drawable.logo_netflik_wordmark),
+                        painter = painterResource(
+                            id = if (isTvMode) R.drawable.logo_netflik_tv else R.drawable.logo_netflik_wordmark
+                        ),
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .padding(start = 10.dp)
-                            .width((172f * wordmarkReveal.value).dp)
-                            .height(48.dp),
+                            .width(((if (isTvMode) 196f else 172f) * wordmarkReveal.value).dp)
+                            .height(if (isTvMode) 52.dp else 48.dp),
                     )
                 }
             }

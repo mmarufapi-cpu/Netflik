@@ -1,0 +1,349 @@
+package com.example.tv
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+data class IptvPlaylist(
+    val id: String,
+    val title: String,
+    val url: String,
+)
+
+object IptvPlaylists {
+    // Public playlists generated daily by iptv-org/iptv
+    const val ALL_CHANNELS_URL = "https://iptv-org.github.io/iptv/index.m3u"
+    const val BY_CATEGORY_URL = "https://iptv-org.github.io/iptv/index.category.m3u"
+
+    // Static JSON API endpoints from iptv-org/api
+    const val API_BASE = "https://iptv-org.github.io/api/"
+    const val API_CHANNELS = "${API_BASE}channels.json"
+    const val API_COUNTRIES = "${API_BASE}countries.json"
+    const val API_LANGUAGES = "${API_BASE}languages.json"
+
+    // Fallback category playlists if the full index fails to download
+    val fallbackCategoryPlaylists = listOf(
+        IptvPlaylist("news", "News", "https://iptv-org.github.io/iptv/categories/news.m3u"),
+        IptvPlaylist("sports", "Sports", "https://iptv-org.github.io/iptv/categories/sports.m3u"),
+        IptvPlaylist("movies", "Movies", "https://iptv-org.github.io/iptv/categories/movies.m3u"),
+        IptvPlaylist("entertainment", "Entertainment", "https://iptv-org.github.io/iptv/categories/entertainment.m3u"),
+        IptvPlaylist("kids", "Kids", "https://iptv-org.github.io/iptv/categories/kids.m3u"),
+        IptvPlaylist("music", "Music", "https://iptv-org.github.io/iptv/categories/music.m3u"),
+        IptvPlaylist("documentary", "Documentary", "https://iptv-org.github.io/iptv/categories/documentary.m3u"),
+        IptvPlaylist("comedy", "Comedy", "https://iptv-org.github.io/iptv/categories/comedy.m3u"),
+    )
+}
+
+private data class ChannelApiMeta(
+    val name: String,
+    val countryCode: String,
+    val category: String,
+    val languageCode: String,
+    val isNsfw: Boolean,
+)
+
+internal data class RawM3uEntry(
+    val id: String,
+    val baseId: String,
+    val name: String,
+    val logoUrl: String?,
+    val group: String,
+    val stream: TvStreamLink,
+)
+
+object M3uParser {
+    private val tvgLogoRegex = Regex("""tvg-logo="([^"]*)"""")
+    private val groupTitleRegex = Regex("""group-title="([^"]*)"""")
+    private val tvgIdRegex = Regex("""tvg-id="([^"]*)"""")
+    private val qualityRegex = Regex("""\b(4K|2160p|1080p|720p|576p|480p|360p|FHD|HD|SD)\b""", RegexOption.IGNORE_CASE)
+
+    internal fun parseRaw(m3uContent: String, fallbackGroup: String = "General"): List<RawM3uEntry> {
+        val entries = mutableListOf<RawM3uEntry>()
+        var currentName = ""
+        var currentLogo: String? = null
+        var currentGroup = fallbackGroup
+        var currentId = ""
+        var currentReferrer: String? = null
+        var currentUserAgent: String? = null
+        var isGeoBlocked = false
+        var isNot24x7 = false
+        var detectedQuality = "SD"
+
+        m3uContent.lineSequence().forEach { rawLine ->
+            val line = rawLine.trim()
+            if (line.isBlank()) return@forEach
+
+            when {
+                line.startsWith("#EXTINF") -> {
+                    val commaIndex = line.lastIndexOf(',')
+                    val rawTitle = if (commaIndex != -1 && commaIndex + 1 < line.length) {
+                        line.substring(commaIndex + 1).trim()
+                    } else {
+                        "Live Channel"
+                    }
+
+                    isGeoBlocked = rawTitle.contains("[Geo-blocked]", ignoreCase = true)
+                    isNot24x7 = rawTitle.contains("[Not 24/7]", ignoreCase = true)
+
+                    val qMatch = qualityRegex.find(rawTitle)?.groupValues?.getOrNull(1)?.uppercase()
+                    detectedQuality = when (qMatch) {
+                        "4K", "2160P" -> "4K"
+                        "1080P", "FHD" -> "FHD"
+                        "720P", "HD" -> "HD"
+                        else -> "SD"
+                    }
+
+                    currentName = rawTitle
+                        .replace("[Geo-blocked]", "", ignoreCase = true)
+                        .replace("[Not 24/7]", "", ignoreCase = true)
+                        .replace(Regex("""\(\d{3,4}p\)""", RegexOption.IGNORE_CASE), "")
+                        .replace(Regex("""\s+"""), " ")
+                        .trim()
+                        .ifBlank { "Live Channel" }
+
+                    currentLogo = tvgLogoRegex.find(line)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+                    currentGroup = groupTitleRegex.find(line)?.groupValues?.getOrNull(1)
+                        ?.substringBefore(";")
+                        ?.trim()
+                        ?.takeIf { it.isNotBlank() }
+                        ?: fallbackGroup
+                    currentId = tvgIdRegex.find(line)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                    currentReferrer = null
+                    currentUserAgent = null
+                }
+
+                line.startsWith("#EXTVLCOPT:http-referrer=", ignoreCase = true) -> {
+                    currentReferrer = line.substringAfter('=').trim().takeIf { it.isNotBlank() }
+                }
+
+                line.startsWith("#EXTVLCOPT:http-user-agent=", ignoreCase = true) -> {
+                    currentUserAgent = line.substringAfter('=').trim().takeIf { it.isNotBlank() }
+                }
+
+                !line.startsWith("#") && (
+                    line.startsWith("http://", true) ||
+                        line.startsWith("https://", true) ||
+                        line.startsWith("rtsp://", true)
+                    ) -> {
+                    val baseId = currentId.substringBefore("@").trim()
+                    val urlQuality = if (detectedQuality == "SD") {
+                        when {
+                            line.contains("1080", true) -> "FHD"
+                            line.contains("720", true) -> "HD"
+                            else -> "SD"
+                        }
+                    } else {
+                        detectedQuality
+                    }
+                    val groupKey = baseId.ifBlank {
+                        currentName.lowercase().replace(Regex("[^a-z0-9]"), "")
+                    }.ifBlank { line }
+
+                    entries.add(
+                        RawM3uEntry(
+                            id = groupKey,
+                            baseId = baseId,
+                            name = currentName.ifBlank { "Live Channel" },
+                            logoUrl = currentLogo,
+                            group = currentGroup.ifBlank { fallbackGroup },
+                            stream = TvStreamLink(
+                                url = line,
+                                quality = urlQuality,
+                                referrer = currentReferrer,
+                                userAgent = currentUserAgent,
+                                isGeoBlocked = isGeoBlocked,
+                                isNot24x7 = isNot24x7,
+                            ),
+                        )
+                    )
+                    currentName = ""
+                    currentLogo = null
+                    currentGroup = fallbackGroup
+                    currentId = ""
+                    currentReferrer = null
+                    currentUserAgent = null
+                    isGeoBlocked = false
+                    isNot24x7 = false
+                    detectedQuality = "SD"
+                }
+            }
+        }
+        return entries
+    }
+}
+
+class IptvRepository(
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build(),
+) {
+    @Volatile
+    private var cachedChannels: List<TvChannel>? = null
+
+    private suspend fun fetchString(url: String): String? = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "NetflikTV/1.0 (Android)")
+            .build()
+        try {
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@withContext null
+                res.body?.string()
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: IOException) {
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun loadChannels(forceRefresh: Boolean = false): List<TvChannel> = coroutineScope {
+        if (!forceRefresh) {
+            cachedChannels?.takeIf { it.isNotEmpty() }?.let { return@coroutineScope it }
+        }
+
+        val m3uDeferred = async { fetchString(IptvPlaylists.ALL_CHANNELS_URL) }
+        val channelsMetaDeferred = async { fetchString(IptvPlaylists.API_CHANNELS) }
+        val countriesDeferred = async { fetchString(IptvPlaylists.API_COUNTRIES) }
+        val languagesDeferred = async { fetchString(IptvPlaylists.API_LANGUAGES) }
+
+        var rawEntries = m3uDeferred.await()?.let { M3uParser.parseRaw(it) }.orEmpty()
+
+        // Fallback to category playlists if index.m3u failed
+        if (rawEntries.isEmpty()) {
+            val fallbackJobs = IptvPlaylists.fallbackCategoryPlaylists.map { pl ->
+                async {
+                    val body = fetchString(pl.url)
+                    if (body != null) M3uParser.parseRaw(body, fallbackGroup = pl.title) else emptyList()
+                }
+            }
+            rawEntries = fallbackJobs.flatMap { it.await() }
+        }
+
+        if (rawEntries.isEmpty()) {
+            throw IOException("Unable to load IPTV playlists. Check your connection and retry.")
+        }
+
+        // Parse real iptv-org metadata so Countries & Languages are derived strictly from the channels themselves
+        val countriesMap = parseNameMap(countriesDeferred.await(), codeKey = "code", nameKey = "name")
+        val languagesMap = parseNameMap(languagesDeferred.await(), codeKey = "code", nameKey = "name")
+        val channelsMetaMap = parseChannelsMeta(channelsMetaDeferred.await())
+
+        val grouped = LinkedHashMap<String, MutableList<RawM3uEntry>>()
+        for (entry in rawEntries) {
+            // Skip NSFW channels automatically if metadata marks them
+            val meta = channelsMetaMap[entry.baseId]
+            if (meta?.isNsfw == true) continue
+            grouped.getOrPut(entry.id) { mutableListOf() }.add(entry)
+        }
+
+        val channels = grouped.mapNotNull { (groupId, list) ->
+            val first = list.firstOrNull() ?: return@mapNotNull null
+            val meta = channelsMetaMap[first.baseId]
+            val logo = list.firstNotNullOfOrNull { it.logoUrl }
+            val uniqueStreams = list.map { it.stream }.distinctBy { it.url }
+            if (uniqueStreams.isEmpty()) return@mapNotNull null
+
+            // Prefer working non-geo-blocked & HD streams first in Auto order
+            val orderedStreams = uniqueStreams.sortedWith(
+                compareBy<TvStreamLink> { it.isGeoBlocked }
+                    .thenBy { it.isNot24x7 }
+                    .thenByDescending { it.isHd }
+            )
+
+            // Resolve country & language strictly from real iptv-org channel metadata (never fabricated)
+            val resolvedCountry = meta?.countryCode
+                ?.takeIf { it.isNotBlank() }
+                ?.let { code -> countriesMap[code] ?: countriesMap[code.uppercase()] ?: code.uppercase() }
+                .orEmpty()
+
+            val resolvedLanguage = meta?.languageCode
+                ?.takeIf { it.isNotBlank() }
+                ?.let { code -> languagesMap[code] ?: languagesMap[code.lowercase()] ?: "" }
+                .orEmpty()
+
+            val rawCategory = first.group.takeIf { it.isNotBlank() && !it.equals("Undefined", true) }
+                ?: meta?.category?.takeIf { it.isNotBlank() }
+                ?: "General"
+
+            val cleanCategory = rawCategory.replaceFirstChar {
+                if (it.isLowerCase()) it.titlecase() else it.toString()
+            }
+
+            TvChannel(
+                id = groupId,
+                name = meta?.name?.takeIf { it.isNotBlank() } ?: first.name,
+                logoUrl = logo,
+                category = cleanCategory,
+                country = resolvedCountry,
+                language = resolvedLanguage,
+                streams = orderedStreams,
+                isGeoBlocked = orderedStreams.all { it.isGeoBlocked },
+                isNot24x7 = orderedStreams.all { it.isNot24x7 },
+            )
+        }.sortedWith(
+            compareBy<TvChannel> { it.isGeoBlocked }
+                .thenByDescending { !it.logoUrl.isNullOrBlank() }
+                .thenByDescending { it.hasBackupLinks }
+                .thenByDescending { it.hasHd }
+                .thenBy { it.name.lowercase() }
+        )
+
+        cachedChannels = channels
+        channels
+    }
+
+    private fun parseNameMap(jsonText: String?, codeKey: String, nameKey: String): Map<String, String> {
+        if (jsonText.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val arr = JSONArray(jsonText)
+            val map = HashMap<String, String>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val code = obj.optString(codeKey).trim()
+                val name = obj.optString(nameKey).trim()
+                if (code.isNotBlank() && name.isNotBlank()) {
+                    map[code] = name
+                }
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun parseChannelsMeta(jsonText: String?): Map<String, ChannelApiMeta> {
+        if (jsonText.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val arr = JSONArray(jsonText)
+            val map = HashMap<String, ChannelApiMeta>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").trim()
+                if (id.isBlank()) continue
+                val categories = obj.optJSONArray("categories")
+                val languages = obj.optJSONArray("languages")
+                val firstCat = categories?.optString(0)?.takeIf { it.isNotBlank() }.orEmpty()
+                val firstLang = languages?.optString(0)?.takeIf { it.isNotBlank() }.orEmpty()
+                map[id] = ChannelApiMeta(
+                    name = obj.optString("name").trim(),
+                    countryCode = obj.optString("country").trim(),
+                    category = firstCat,
+                    languageCode = firstLang,
+                    isNsfw = obj.optBoolean("is_nsfw", false),
+                )
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+}
