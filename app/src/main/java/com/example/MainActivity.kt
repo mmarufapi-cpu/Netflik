@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -75,10 +76,38 @@ import com.example.ui.theme.NetflikLightNavBarBg
 import com.example.ui.theme.NetflikLightNavInactive
 import com.example.ui.theme.StreambertTheme
 
+private data class SharedDeepLink(
+    val mediaType: String,
+    val tmdbId: Int,
+)
+
+private fun parseShareDeepLink(intent: Intent?): SharedDeepLink? {
+    val uri = intent?.data ?: return null
+    val isSupportedHttps = uri.scheme.equals("https", ignoreCase = true) &&
+        uri.host.equals("netflik-landing-page.mmarufapi.workers.dev", ignoreCase = true) &&
+        (uri.path?.startsWith("/watch") == true)
+    val isSupportedCustom = uri.scheme.equals("netflik", ignoreCase = true) &&
+        uri.host.equals("watch", ignoreCase = true)
+    if (!isSupportedHttps && !isSupportedCustom) return null
+
+    val id = uri.getQueryParameter("id")?.toIntOrNull()
+        ?: uri.lastPathSegment?.toIntOrNull()
+        ?: return null
+    if (id <= 0) return null
+    val rawType = uri.getQueryParameter("type")
+        ?: uri.pathSegments.firstOrNull { it.equals("movie", true) || it.equals("tv", true) }
+        ?: "movie"
+    val normalizedType = if (rawType.equals("tv", ignoreCase = true)) "tv" else "movie"
+    return SharedDeepLink(mediaType = normalizedType, tmdbId = id)
+}
+
 class MainActivity : ComponentActivity() {
+    private val pendingDeepLinkState = mutableStateOf<SharedDeepLink?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        pendingDeepLinkState.value = parseShareDeepLink(intent)
         setContent {
             val viewModel: MainViewModel = viewModel()
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -88,10 +117,21 @@ class MainActivity : ComponentActivity() {
                 "system" -> systemDark
                 else -> true
             }
+            val deepLink by pendingDeepLinkState
             StreambertTheme(darkTheme = resolvedDarkTheme) {
-                NetflikApp(viewModel = viewModel)
+                NetflikApp(
+                    viewModel = viewModel,
+                    pendingDeepLink = deepLink,
+                    onConsumeDeepLink = { pendingDeepLinkState.value = null },
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        parseShareDeepLink(intent)?.let { pendingDeepLinkState.value = it }
     }
 }
 
@@ -110,8 +150,10 @@ private val mainDestinations = listOf(
 )
 
 @Composable
-fun NetflikApp(
+private fun NetflikApp(
     viewModel: MainViewModel = viewModel(),
+    pendingDeepLink: SharedDeepLink? = null,
+    onConsumeDeepLink: () -> Unit = {},
 ) {
     val startupReady by viewModel.startupReady.collectAsStateWithLifecycle()
     val lastAppMode by viewModel.lastAppMode.collectAsStateWithLifecycle()
@@ -168,6 +210,15 @@ fun NetflikApp(
     LaunchedEffect(isTvMode) {
         if (isTvMode) {
             viewModel.loadTvChannels()
+        }
+    }
+
+    LaunchedEffect(pendingDeepLink, startupReady) {
+        if (startupReady && pendingDeepLink != null) {
+            isTvMode = false
+            modeInitialized = true
+            viewModel.openFromDeepLink(pendingDeepLink.mediaType, pendingDeepLink.tmdbId)
+            onConsumeDeepLink()
         }
     }
 

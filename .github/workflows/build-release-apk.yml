@@ -70,8 +70,10 @@ jobs:
         run: |
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
-              tr -d ' \t\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
-            else
+              tr -d ' \t\r\n' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
+            fi
+            if [ ! -f debug.keystore ] || ! keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+              rm -f debug.keystore
               keytool -genkeypair -v \
                 -keystore debug.keystore \
                 -storepass android \
@@ -130,6 +132,8 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release
+        id: gh_release
+        continue-on-error: true
         uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -142,3 +146,18 @@ jobs:
             Download **${{ steps.meta.outputs.apk_name }}** below and install on your Android phone.
           files: ${{ steps.meta.outputs.apk_name }}
           make_latest: true
+
+      - name: Write build summary
+        if: always()
+        run: |
+          {
+            echo "### Netflik APK Build Summary"
+            if [ -n "${{ steps.meta.outputs.apk_name }}" ]; then
+              echo "- **APK built & uploaded as Artifact:** \`${{ steps.meta.outputs.apk_name }}\`"
+            fi
+            if [ "${{ steps.gh_release.outcome }}" = "failure" ]; then
+              echo "- **GitHub Release skipped:** Enable *Settings → Actions → General → Workflow permissions → Read and write permissions* to auto-publish Releases."
+            elif [ "${{ steps.gh_release.outcome }}" = "success" ]; then
+              echo "- **GitHub Release published:** \`${{ steps.meta.outputs.tag }}\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -429,7 +429,7 @@ private fun TvLiveFeedTab(
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = "Movies",
+                                text = stringResource(R.string.tv_movie_switch_short),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onBackground,

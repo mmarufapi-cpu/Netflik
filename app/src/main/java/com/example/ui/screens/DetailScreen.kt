@@ -69,7 +69,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Size
 import com.example.R
 import com.example.data.CastMember
 import com.example.data.EpisodeItem
@@ -77,6 +81,7 @@ import com.example.data.MediaDetail
 import com.example.data.MediaItem
 import com.example.ui.components.DetailSkeletonView
 import com.example.ui.components.ErrorStateView
+import com.example.ui.components.NETFLIK_SHARE_URL
 import com.example.ui.components.NetflikCornerBadge
 import com.example.ui.components.NetflikWordmark
 import com.example.ui.components.TokenMissingState
@@ -170,9 +175,13 @@ fun DetailScreen(
 
             val shareAction: () -> Unit = {
                 runCatching {
-                    val shareText = "${item.title}${if (item.year.isNotEmpty()) " (${item.year})" else ""} — Watch on Netflik"
+                    val base = NETFLIK_SHARE_URL.trimEnd('/')
+                    val deepLinkUrl = "$base/watch?type=${item.mediaType}&id=${item.id}"
+                    val yearSuffix = if (item.year.isNotEmpty()) " (${item.year})" else ""
+                    val shareText = "${item.title}$yearSuffix — Watch on Netflik\n$deepLinkUrl"
                     val intent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, item.title)
                         putExtra(Intent.EXTRA_TEXT, shareText)
                     }
                     context.startActivity(Intent.createChooser(intent, "Share ${item.title}"))
@@ -476,20 +485,15 @@ fun DetailScreen(
                                                     .clickable { onRecommendationClick(rec) }
                                                     .testTag("rec_card_${rec.uniqueKey}"),
                                             ) {
-                                                SubcomposeAsyncImage(
-                                                    model = rec.backdropUrl ?: rec.posterUrl,
+                                                AsyncImage(
+                                                    model = ImageRequest.Builder(context)
+                                                        .data(rec.backdropUrl ?: rec.posterUrl)
+                                                        .size(Size(320, 180))
+                                                        .precision(Precision.INEXACT)
+                                                        .crossfade(160)
+                                                        .build(),
                                                     contentDescription = rec.title,
                                                     contentScale = ContentScale.Crop,
-                                                    loading = {
-                                                        Box(modifier = Modifier.fillMaxSize().shimmerEffect())
-                                                    },
-                                                    error = {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .fillMaxSize()
-                                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                                        )
-                                                    },
                                                     modifier = Modifier.fillMaxSize(),
                                                 )
                                                 NetflikCornerBadge(

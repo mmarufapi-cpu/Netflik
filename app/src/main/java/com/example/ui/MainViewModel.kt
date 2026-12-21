@@ -797,6 +797,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadDetailFor(item)
     }
 
+    fun openFromDeepLink(mediaType: String, tmdbId: Int) {
+        if (tmdbId <= 0) return
+        val normalizedType = if (mediaType.equals("tv", ignoreCase = true)) "tv" else "movie"
+        val stub = MediaItem(
+            id = tmdbId,
+            mediaType = normalizedType,
+            title = if (normalizedType == "tv") "TV Show" else "Movie",
+            overview = "",
+            posterPath = null,
+            backdropPath = null,
+            releaseDate = null,
+            voteAverage = 0.0,
+        )
+        _selectedTab.value = MainTab.HOME
+        _overlayStack.value = listOf(AppOverlay.Detail(stub))
+        loadDetailFor(stub)
+    }
+
     fun openSectionList(title: String, items: List<MediaItem>) {
         if (items.isEmpty()) return
         val top = _overlayStack.value.lastOrNull()

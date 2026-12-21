@@ -117,7 +117,7 @@
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="theme_system">System</string>
-    <string name="tv_mode_label">TV Mode</string>
+    <string name="tv_mode_label">Switch to TV Mode</string>
     <string name="tv_live_title">Live TV</string>
     <string name="tv_favorites_title">Favorites</string>
     <string name="tv_nav_live">Live</string>
@@ -128,8 +128,8 @@
     <string name="tv_filters_reset">Reset</string>
     <string name="tv_empty_channels">No channel matches.\nTry another word or reset the filters.</string>
     <string name="tv_empty_favorites">No favorites yet.\nTap the star inside any channel.</string>
-    <string name="tv_back_to_movies">Back to Movies</string>
-    <string name="tv_back_to_movies_sub">Switch back to movies &amp; series</string>
+    <string name="tv_back_to_movies">Switch to Movie Mode</string>
+    <string name="tv_back_to_movies_sub">Switch to movies &amp; series mode</string>
     <string name="tv_auto_switch">Auto-switch streams</string>
     <string name="tv_auto_switch_sub">Move to the next link when one stops</string>
     <string name="tv_live_badge">LIVE</string>
@@ -141,7 +141,9 @@
     <string name="tv_load_error">Couldn\'t load live channels right now.</string>
     <string name="home_more_button">More</string>
     <string name="home_more_sheet_title">Browse &amp; Modes</string>
-    <string name="home_tv_mode_subtitle">Watch live channels worldwide</string>
+    <string name="home_tv_mode_subtitle">Switch to live channels mode</string>
+    <string name="home_tv_switch_short">TV Mode</string>
+    <string name="tv_movie_switch_short">Movie Mode</string>
     <string name="home_more_to_explore">More to Explore</string>
     <string name="home_more_category">More %1$s</string>
     <string name="home_loading_more">Loading more titles…</string>

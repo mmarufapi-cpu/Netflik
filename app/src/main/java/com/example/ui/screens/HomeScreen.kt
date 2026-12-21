@@ -96,8 +96,9 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Size
 import com.example.R
 import com.example.data.HomeFeedData
 import com.example.data.HomeTab
@@ -997,11 +998,11 @@ private fun NetflikHeroSection(
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = "TV",
+                                text = stringResource(R.string.home_tv_switch_short),
                                 color = Color.White,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.5.sp,
+                                letterSpacing = 0.4.sp,
                                 maxLines = 1,
                             )
                         }
@@ -1454,11 +1455,18 @@ private fun HeroBannerImage(
         }
 
         if (!activeUrl.isNullOrBlank() && !allFailed) {
+            val targetSize = remember(isPortraitHero) {
+                if (isPortraitHero) Size(780, 1170) else Size(1280, 720)
+            }
             AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(activeUrl)
-                    .crossfade(true)
-                    .build(),
+                model = remember(activeUrl, targetSize) {
+                    ImageRequest.Builder(context)
+                        .data(activeUrl)
+                        .size(targetSize)
+                        .precision(Precision.INEXACT)
+                        .crossfade(180)
+                        .build()
+                },
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 alignment = heroAlignment,
@@ -1511,34 +1519,37 @@ private fun ExplorePosterCell(
                 .clip(RoundedCornerShape(10.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainer),
         ) {
-            SubcomposeAsyncImage(
-                model = item.posterUrl ?: item.backdropUrl,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                loading = {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .shimmerEffect(),
+            val context = LocalContext.current
+            val cellUrl = item.posterUrl ?: item.backdropUrl
+            if (!cellUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = remember(cellUrl) {
+                        ImageRequest.Builder(context)
+                            .data(cellUrl)
+                            .size(Size(300, 450))
+                            .precision(Precision.INEXACT)
+                            .crossfade(160)
+                            .build()
+                    },
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = item.title.take(2).uppercase(),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Bold,
                     )
-                },
-                error = {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = item.title.take(2).uppercase(),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+                }
+            }
             NetflikCornerBadge(
                 heightDp = 13,
                 modifier = Modifier
