@@ -244,6 +244,7 @@ fun TvModeScreen(
                             onOpenFilters = { showFiltersSheet = true },
                             onRetry = onRetry,
                             onChannelClick = { ch -> activeChannel = ch },
+                            onExitTvMode = onExitTvMode,
                         )
                         TvTab.FAVORITES -> TvFavoritesTab(
                             channels = favoriteChannels,
@@ -361,6 +362,7 @@ private fun TvLiveFeedTab(
     onOpenFilters: () -> Unit,
     onRetry: () -> Unit,
     onChannelClick: (TvChannel) -> Unit,
+    onExitTvMode: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier
@@ -403,16 +405,49 @@ private fun TvLiveFeedTab(
                         }
                     }
                 }
-                if (allCount > 0) {
-                    IconButton(
-                        onClick = onRetry,
-                        modifier = Modifier.testTag("tv_refresh_button"),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Surface(
+                        onClick = onExitTvMode,
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .testTag("tv_movies_switch_pill"),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Refresh channels",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Movie,
+                                contentDescription = "Switch to Movies Mode",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Movies",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (allCount > 0) {
+                        IconButton(
+                            onClick = onRetry,
+                            modifier = Modifier.testTag("tv_refresh_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh channels",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

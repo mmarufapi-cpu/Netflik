@@ -22,9 +22,13 @@ data class MediaItem(
     val posterUrl: String?
         get() = posterPath?.takeIf { it.isNotBlank() }?.let { "${StreamSources.TMDB_IMG_BASE}$it" }
 
+    val heroPosterUrl: String?
+        get() = posterPath?.takeIf { it.isNotBlank() }?.let { "${StreamSources.TMDB_POSTER_HERO_BASE}$it" }
+
     val backdropUrl: String?
         get() = backdropPath?.takeIf { it.isNotBlank() }
             ?.let { "${StreamSources.TMDB_BACKDROP_BASE}$it" }
+            ?: heroPosterUrl
             ?: posterUrl
 
     val year: String

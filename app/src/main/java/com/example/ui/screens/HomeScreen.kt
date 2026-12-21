@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -69,7 +70,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -88,6 +91,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -316,12 +320,24 @@ fun HomeScreen(
                     }
                 }
 
-                Box(
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.background)
                         .nestedScroll(rubberBandConnection),
                 ) {
+                    // Adapt hero height & image orientation dynamically to each phone/foldable/tablet container
+                    val isPortraitHero = maxWidth < 600.dp && maxHeight >= maxWidth * 1.12f
+                    val heroHeight = remember(maxWidth, maxHeight, isPortraitHero) {
+                        if (isPortraitHero) {
+                            val byHeight = maxHeight * 0.63f
+                            val byWidth = maxWidth * 1.38f
+                            minOf(byHeight, byWidth).coerceIn(390.dp, 580.dp)
+                        } else {
+                            (maxHeight * 0.68f).coerceIn(320.dp, 520.dp)
+                        }
+                    }
+
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
@@ -338,6 +354,8 @@ fun HomeScreen(
                                 filterKey = heroFilterKey,
                                 activeTab = activeTab,
                                 isLoadingHero = activeTab != HomeTab.ALL && isLoadingTab && heroItems.isEmpty(),
+                                heroHeight = heroHeight,
+                                isPortraitHero = isPortraitHero,
                                 onTabSelected = onSelectTab,
                                 onWatchClick = { item -> onQuickPlay(item, 1, 1) },
                                 onDetailsClick = onItemClick,
@@ -764,6 +782,8 @@ private fun NetflikHeroSection(
     filterKey: String,
     activeTab: HomeTab,
     isLoadingHero: Boolean,
+    heroHeight: Dp,
+    isPortraitHero: Boolean,
     onTabSelected: (HomeTab) -> Unit,
     onWatchClick: (MediaItem) -> Unit,
     onDetailsClick: (MediaItem) -> Unit,
@@ -779,7 +799,7 @@ private fun NetflikHeroSection(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(512.dp)
+            .height(heroHeight)
             .clipToBounds()
             .background(Color(0xFF1A1A1A))
             .clickable(enabled = activeHeroItem != null) { activeHeroItem?.let(onDetailsClick) },
@@ -886,13 +906,14 @@ private fun NetflikHeroSection(
                                 .coerceIn(0f, 1f)
                             HeroBannerImage(
                                 item = pageItem,
+                                isPortraitHero = isPortraitHero,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
-                                        val s = 1f + (offset * 0.05f)
+                                        val s = 1f + (offset * 0.02f)
                                         scaleX = s
                                         scaleY = s
-                                        alpha = 1f - (offset * 0.32f)
+                                        alpha = 1f - (offset * 0.28f)
                                     },
                             )
                         }
@@ -907,30 +928,30 @@ private fun NetflikHeroSection(
             }
         }
 
-        // Top dark scrim keeps wordmark, icons & More button legible on all backdrops
+        // Top dark scrim keeps wordmark, switch & tab bar legible on all artwork
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(152.dp)
+                .height((heroHeight * 0.30f).coerceIn(112.dp, 156.dp))
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color.Black.copy(alpha = 0.84f), Color.Black.copy(alpha = 0.30f), Color.Transparent)
+                        colors = listOf(Color.Black.copy(alpha = 0.84f), Color.Black.copy(alpha = 0.32f), Color.Transparent)
                     )
                 )
         )
 
-        // Bottom dark scrim for title + Watch Now pill legibility
+        // Bottom dark scrim scaled proportionally to heroHeight for title + Watch Now pill legibility
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(260.dp)
+                .height((heroHeight * 0.54f).coerceIn(180.dp, 280.dp))
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
                             Color.Transparent,
                             Color.Black.copy(alpha = 0.68f),
-                            Color.Black.copy(alpha = 0.90f),
+                            Color.Black.copy(alpha = 0.92f),
                         )
                     )
                 )
@@ -944,13 +965,47 @@ private fun NetflikHeroSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 0.dp),
+                    .padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 NetflikWordmark(heightDp = 28, onDarkSurface = true)
 
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    // Quick 1-tap switch straight into Live TV Mode
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .clickable(onClick = onOpenTvMode)
+                            .testTag("home_tv_switch_pill"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LiveTv,
+                                contentDescription = "Switch to TV Mode",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "TV",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.5.sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onSearchTap,
                         modifier = Modifier.testTag("home_search_button"),
@@ -1238,6 +1293,7 @@ private fun NetflikHeroSection(
         }
 
         if (currentItem != null) {
+            val isCompactHero = heroHeight < 430.dp
             AnimatedContent(
                 targetState = currentItem to heroLabel,
                 transitionSpec = {
@@ -1249,16 +1305,16 @@ private fun NetflikHeroSection(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(start = 24.dp, end = 24.dp, bottom = 46.dp),
+                    .padding(start = 24.dp, end = 24.dp, bottom = if (isCompactHero) 38.dp else 46.dp),
             ) { (displayItem, displayLabel) ->
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isCompactHero) 6.dp else 10.dp),
                 ) {
                     Text(
                         text = displayItem.title,
-                        style = MaterialTheme.typography.displayLarge,
+                        style = if (isCompactHero) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displayLarge,
                         color = Color.White,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
@@ -1360,15 +1416,29 @@ private fun NetflikHeroSection(
 @Composable
 private fun HeroBannerImage(
     item: MediaItem,
+    isPortraitHero: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val primaryUrl = item.backdropUrl
-    val fallbackUrl = item.posterUrl?.takeIf { it != primaryUrl }
+    // Portrait phones look dramatically cleaner with w780 2:3 posters; wide/tablet screens use w1280 16:9 backdrops
+    val primaryUrl = if (isPortraitHero) {
+        item.heroPosterUrl ?: item.backdropUrl ?: item.posterUrl
+    } else {
+        item.backdropUrl ?: item.heroPosterUrl ?: item.posterUrl
+    }
+    val secondaryUrl = if (isPortraitHero) {
+        item.backdropUrl?.takeIf { it != primaryUrl } ?: item.posterUrl?.takeIf { it != primaryUrl }
+    } else {
+        item.heroPosterUrl?.takeIf { it != primaryUrl } ?: item.posterUrl?.takeIf { it != primaryUrl }
+    }
     var useFallback by remember(item.uniqueKey, primaryUrl) { mutableStateOf(false) }
     var isLoading by remember(item.uniqueKey, primaryUrl) { mutableStateOf(true) }
     var allFailed by remember(item.uniqueKey, primaryUrl) { mutableStateOf(false) }
-    val activeUrl = if (useFallback) fallbackUrl else (primaryUrl ?: fallbackUrl)
+    val activeUrl = if (useFallback) secondaryUrl else (primaryUrl ?: secondaryUrl)
+    // Keep faces & top artwork visible instead of chopping heads off on narrow/short screens
+    val heroAlignment = remember(isPortraitHero) {
+        if (isPortraitHero) BiasAlignment(0f, -0.45f) else BiasAlignment(0f, -0.35f)
+    }
 
     Box(
         modifier = modifier
@@ -1391,13 +1461,14 @@ private fun HeroBannerImage(
                     .build(),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
+                alignment = heroAlignment,
                 onLoading = { isLoading = true },
                 onSuccess = {
                     isLoading = false
                     allFailed = false
                 },
                 onError = {
-                    if (!useFallback && fallbackUrl != null) {
+                    if (!useFallback && secondaryUrl != null) {
                         useFallback = true
                         isLoading = true
                     } else {
