@@ -81,6 +81,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -90,7 +91,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.HomeFeedData
 import com.example.data.HomeTab
@@ -278,7 +281,12 @@ fun HomeScreen(
                             .ifEmpty { pool.distinctBy { it.uniqueKey } }
                             .take(6)
                     } else {
-                        tabFeed?.heroItems.orEmpty()
+                        tabFeed?.heroItems?.ifEmpty {
+                            tabFeed.sections.flatMap { it.items }
+                                .distinctBy { it.uniqueKey }
+                                .filter { !it.backdropPath.isNullOrBlank() || !it.posterPath.isNullOrBlank() }
+                                .take(6)
+                        }.orEmpty()
                     }
                 }
 
@@ -291,7 +299,7 @@ fun HomeScreen(
                     }
                 }
 
-                val heroFilterKey = remember(activeTab, tabFeed) {
+                val heroFilterKey = remember(activeTab, heroItems) {
                     val firstKey = heroItems.firstOrNull()?.uniqueKey.orEmpty()
                     "${activeTab.name}_${firstKey}_${heroItems.size}"
                 }
@@ -866,6 +874,7 @@ private fun NetflikHeroSection(
                         HorizontalPager(
                             state = pagerState,
                             beyondViewportPageCount = 1,
+                            key = { virtualPage -> "${key}_$virtualPage" },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clipToBounds(),
@@ -875,40 +884,17 @@ private fun NetflikHeroSection(
                             val offset = ((pagerState.currentPage - virtualPage) + pagerState.currentPageOffsetFraction)
                                 .let(::abs)
                                 .coerceIn(0f, 1f)
-                            Box(
+                            HeroBannerImage(
+                                item = pageItem,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .clipToBounds(),
-                            ) {
-                                SubcomposeAsyncImage(
-                                    model = pageItem.backdropUrl ?: pageItem.posterUrl,
-                                    contentDescription = pageItem.title,
-                                    contentScale = ContentScale.Crop,
-                                    loading = {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .shimmerEffect(),
-                                        )
+                                    .graphicsLayer {
+                                        val s = 1f + (offset * 0.05f)
+                                        scaleX = s
+                                        scaleY = s
+                                        alpha = 1f - (offset * 0.32f)
                                     },
-                                    error = {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(Color(0xFF1F1F24)),
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            val s = 1f + (offset * 0.05f)
-                                            scaleX = s
-                                            scaleY = s
-                                            alpha = 1f - (offset * 0.32f)
-                                            clip = true
-                                        },
-                                )
-                            }
+                            )
                         }
                     } else {
                         Box(
@@ -1367,6 +1353,70 @@ private fun NetflikHeroSection(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HeroBannerImage(
+    item: MediaItem,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val primaryUrl = item.backdropUrl
+    val fallbackUrl = item.posterUrl?.takeIf { it != primaryUrl }
+    var useFallback by remember(item.uniqueKey, primaryUrl) { mutableStateOf(false) }
+    var isLoading by remember(item.uniqueKey, primaryUrl) { mutableStateOf(true) }
+    var allFailed by remember(item.uniqueKey, primaryUrl) { mutableStateOf(false) }
+    val activeUrl = if (useFallback) fallbackUrl else (primaryUrl ?: fallbackUrl)
+
+    Box(
+        modifier = modifier
+            .clipToBounds()
+            .background(Color(0xFF141418)),
+    ) {
+        if (isLoading && !activeUrl.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .shimmerEffect(),
+            )
+        }
+
+        if (!activeUrl.isNullOrBlank() && !allFailed) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(activeUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                onLoading = { isLoading = true },
+                onSuccess = {
+                    isLoading = false
+                    allFailed = false
+                },
+                onError = {
+                    if (!useFallback && fallbackUrl != null) {
+                        useFallback = true
+                        isLoading = true
+                    } else {
+                        isLoading = false
+                        allFailed = true
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFF2B1316), Color(0xFF141418)),
+                        )
+                    ),
+            )
         }
     }
 }

@@ -16,7 +16,7 @@ data class PlayerSource(
 object StreamSources {
     const val TMDB_BASE = "https://api.themoviedb.org/3"
     const val TMDB_IMG_BASE = "https://image.tmdb.org/t/p/w500"
-    const val TMDB_BACKDROP_BASE = "https://image.tmdb.org/t/p/original"
+    const val TMDB_BACKDROP_BASE = "https://image.tmdb.org/t/p/w1280"
     const val ANILIST_API = "https://graphql.anilist.co"
 
     // Loaded from .env via Secrets Gradle Plugin (configure TMDB_READ_TOKEN in AI Studio Secrets)
