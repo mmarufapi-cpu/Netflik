@@ -397,6 +397,15 @@ private fun NetflikApp(
         // Animated full-screen overlay routes (Detail, SectionList & Player)
         AnimatedContent(
             targetState = topOverlay,
+            contentKey = { overlay ->
+                when (overlay) {
+                    is AppOverlay.Detail -> "detail_${overlay.item.uniqueKey}"
+                    is AppOverlay.Player -> "player_${overlay.args.item.uniqueKey}_${overlay.args.season}_${overlay.args.episode}"
+                    is AppOverlay.SectionList -> "section_${overlay.title}"
+                    is AppOverlay.Person -> "person_${overlay.member.id}"
+                    null -> "none"
+                }
+            },
             transitionSpec = {
                 when {
                     targetState is AppOverlay.Player -> {

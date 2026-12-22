@@ -1453,8 +1453,8 @@ class TmdbRepository(
         )
     }
 
-    suspend fun getPersonDetail(personId: Int): ApiResult<PersonDetail> {
-        return when (val result = tmdbFetch("/person/$personId?append_to_response=combined_credits")) {
+    suspend fun getPersonDetail(personId: Int): ApiResult<PersonDetail> = coroutineScope {
+        when (val result = tmdbFetch("/person/$personId?append_to_response=combined_credits")) {
             is ApiResult.MissingToken -> ApiResult.MissingToken
             is ApiResult.Error -> ApiResult.Error(result.message)
             is ApiResult.Success -> {
@@ -1470,19 +1470,38 @@ class TmdbRepository(
                 val creditsObj = obj.optJSONObject("combined_credits")
                 val merged = LinkedHashMap<String, MediaItem>()
 
-                fun collectCredits(arr: JSONArray?) {
+                fun collectCredits(arr: JSONArray?, defaultType: String? = null) {
                     if (arr == null) return
                     for (i in 0 until arr.length()) {
                         val entry = arr.optJSONObject(i) ?: continue
-                        val mediaType = entry.optString("media_type")
-                        if (mediaType != "movie" && mediaType != "tv") continue
-                        val item = parseMediaObject(entry, forcedMediaType = mediaType) ?: continue
+                        val rawType = entry.optString("media_type").takeIf { it == "movie" || it == "tv" }
+                        val inferredType = rawType ?: defaultType ?: when {
+                            entry.has("name") || entry.has("first_air_date") -> "tv"
+                            else -> "movie"
+                        }
+                        val item = parseMediaObject(entry, forcedMediaType = inferredType) ?: continue
                         merged.putIfAbsent(item.uniqueKey, item)
                     }
                 }
 
                 collectCredits(creditsObj?.optJSONArray("cast"))
                 collectCredits(creditsObj?.optJSONArray("crew"))
+
+                // Fallback to separate movie/tv credit endpoints if combined_credits came back empty
+                if (merged.isEmpty()) {
+                    val movieCreditsDeferred = async { tmdbFetch("/person/$personId/movie_credits") }
+                    val tvCreditsDeferred = async { tmdbFetch("/person/$personId/tv_credits") }
+                    val movieRes = movieCreditsDeferred.await()
+                    val tvRes = tvCreditsDeferred.await()
+                    if (movieRes is ApiResult.Success) {
+                        collectCredits(movieRes.data.optJSONArray("cast"), defaultType = "movie")
+                        collectCredits(movieRes.data.optJSONArray("crew"), defaultType = "movie")
+                    }
+                    if (tvRes is ApiResult.Success) {
+                        collectCredits(tvRes.data.optJSONArray("cast"), defaultType = "tv")
+                        collectCredits(tvRes.data.optJSONArray("crew"), defaultType = "tv")
+                    }
+                }
 
                 val sortedCredits = merged.values.sortedWith(
                     compareByDescending<MediaItem> { !it.posterPath.isNullOrBlank() }

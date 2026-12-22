@@ -147,9 +147,14 @@ fun WatchlistScreen(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     items(watchlist, key = { "saved_${it.uniqueKey}" }) { item ->
+                        val badgeLabel = when {
+                            item.voteAverage > 0.0 -> "★ ${item.formattedRating}"
+                            item.year.isNotEmpty() -> item.year
+                            else -> null
+                        }
                         MediaGridCard(
                             item = item,
-                            badgeText = if (item.isMovie) "Movie" else "Series",
+                            badgeText = badgeLabel,
                             onClick = { onItemClick(item) },
                         )
                     }

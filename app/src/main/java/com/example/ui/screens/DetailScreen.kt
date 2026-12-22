@@ -419,7 +419,7 @@ fun DetailScreen(
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            itemsIndexed(detail.cast, key = { _, c -> "cast_${c.id}" }) { idx, member ->
+                            itemsIndexed(detail.cast, key = { idx, c -> "cast_${idx}_${c.id}" }) { idx, member ->
                                 CastAvatarCard(
                                     member = member,
                                     colorIndex = idx,
@@ -714,25 +714,25 @@ private fun CastAvatarCard(
                 .background(bg),
             contentAlignment = Alignment.Center,
         ) {
+            Text(
+                text = member.name.firstOrNull()?.toString().orEmpty(),
+                style = MaterialTheme.typography.headlineMedium,
+                color = fg,
+            )
             if (member.profileUrl != null) {
-                SubcomposeAsyncImage(
-                    model = member.profileUrl,
+                val context = LocalContext.current
+                AsyncImage(
+                    model = remember(member.profileUrl) {
+                        ImageRequest.Builder(context)
+                            .data(member.profileUrl)
+                            .size(Size(200, 200))
+                            .precision(Precision.INEXACT)
+                            .crossfade(160)
+                            .build()
+                    },
                     contentDescription = member.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
-                    error = {
-                        Text(
-                            text = member.name.firstOrNull()?.toString().orEmpty(),
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = fg,
-                        )
-                    },
-                )
-            } else {
-                Text(
-                    text = member.name.firstOrNull()?.toString().orEmpty(),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = fg,
                 )
             }
         }

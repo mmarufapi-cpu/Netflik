@@ -52,13 +52,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Size
 import com.example.R
 import com.example.data.CastMember
 import com.example.data.MediaItem
@@ -183,34 +187,31 @@ fun PersonScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(92.dp)
+                                        .size(76.dp)
                                         .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                                     contentAlignment = Alignment.Center,
                                 ) {
+                                    Text(
+                                        text = detail.name.firstOrNull()?.toString().orEmpty(),
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
                                     val photoUrl = detail.profileUrl ?: member.profileUrl
                                     if (photoUrl != null) {
-                                        SubcomposeAsyncImage(
-                                            model = photoUrl,
+                                        val context = LocalContext.current
+                                        AsyncImage(
+                                            model = remember(photoUrl) {
+                                                ImageRequest.Builder(context)
+                                                    .data(photoUrl)
+                                                    .size(Size(200, 200))
+                                                    .precision(Precision.INEXACT)
+                                                    .crossfade(160)
+                                                    .build()
+                                            },
                                             contentDescription = detail.name,
                                             contentScale = ContentScale.Crop,
-                                            loading = {
-                                                Box(modifier = Modifier.fillMaxSize().shimmerEffect())
-                                            },
-                                            error = {
-                                                Text(
-                                                    text = detail.name.firstOrNull()?.toString().orEmpty(),
-                                                    style = MaterialTheme.typography.headlineLarge,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                )
-                                            },
                                             modifier = Modifier.fillMaxSize(),
-                                        )
-                                    } else {
-                                        Text(
-                                            text = detail.name.firstOrNull()?.toString().orEmpty(),
-                                            style = MaterialTheme.typography.headlineLarge,
-                                            color = MaterialTheme.colorScheme.primary,
                                         )
                                     }
                                 }
@@ -285,10 +286,10 @@ fun PersonScreen(
                                         text = detail.biography,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = if (bioExpanded) Int.MAX_VALUE else 4,
+                                        maxLines = if (bioExpanded) Int.MAX_VALUE else 3,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (detail.biography.length > 180) {
+                                    if (detail.biography.length > 150) {
                                         Text(
                                             text = stringResource(
                                                 if (bioExpanded) R.string.person_show_less else R.string.person_read_more
@@ -366,9 +367,15 @@ fun PersonScreen(
                             }
                         } else {
                             items(visibleCredits, key = { "credit_${it.uniqueKey}" }) { item ->
+                                val ratingOrYear = when {
+                                    item.voteAverage > 0.0 -> "★ ${item.formattedRating}"
+                                    item.year.isNotEmpty() -> item.year
+                                    else -> null
+                                }
                                 MediaGridCard(
                                     item = item,
                                     onClick = { onItemClick(item) },
+                                    badgeText = ratingOrYear,
                                     showMetaLine = true,
                                 )
                             }
