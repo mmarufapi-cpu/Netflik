@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -79,6 +80,7 @@ fun SettingsScreen(
     onOpenTokenDialog: () -> Unit,
     onSelectDefaultSource: (String) -> Unit,
     onClearRecentSearches: () -> Unit,
+    onOpenTvMode: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -138,6 +140,17 @@ fun SettingsScreen(
             AppearanceSelectorRow(
                 selectedMode = themeMode,
                 onSelectMode = onSelectThemeMode,
+            )
+        }
+
+        item(key = "setting_tv_mode") {
+            SettingsArrowRow(
+                title = stringResource(R.string.tv_mode_label),
+                subtitle = stringResource(R.string.settings_tv_mode_sub),
+                onClick = onOpenTvMode,
+                trailingIcon = Icons.Rounded.LiveTv,
+                trailingTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                testTag = "settings_tv_mode_row",
             )
         }
 

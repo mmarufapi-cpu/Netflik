@@ -12,6 +12,7 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.rounded.TvOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -100,11 +102,12 @@ import coil.ImageLoader
 import com.example.R
 import kotlinx.coroutines.delay
 
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun TvPlayerScreen(
     channel: TvChannel,
     allChannels: List<TvChannel>,
+    favoriteIds: Set<String> = emptySet(),
     isFavorite: Boolean,
     autoSwitchEnabled: Boolean,
     imageLoader: ImageLoader,
@@ -361,6 +364,10 @@ fun TvPlayerScreen(
         }
     }
 
+    val favoriteChannels = remember(allChannels, favoriteIds, channel.id) {
+        allChannels.filter { it.id in favoriteIds }
+            .sortedByDescending { it.id == channel.id }
+    }
     val otherChannels = remember(channel.id, channel.category, allChannels) {
         val sameCategory = allChannels.filter { it.id != channel.id && it.category.equals(channel.category, true) }
         val pool = if (sameCategory.size >= 8) sameCategory else allChannels.filter { it.id != channel.id }
@@ -659,47 +666,51 @@ fun TvPlayerScreen(
             contentPadding = PaddingValues(bottom = 40.dp),
         ) {
             item(key = "channel_info") {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        TvChannelLogoCircle(
-                            logoUrl = channel.logoUrl,
-                            channelName = channel.name,
-                            imageLoader = imageLoader,
-                            sizeDp = 54,
+                    TvChannelLogoCircle(
+                        logoUrl = channel.logoUrl,
+                        channelName = channel.name,
+                        imageLoader = imageLoader,
+                        sizeDp = 52,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = channel.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        Column(modifier = Modifier.weight(1f)) {
+                        if (channel.metaLine.isNotBlank()) {
                             Text(
-                                text = channel.name,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground,
+                                text = channel.metaLine,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (channel.metaLine.isNotBlank()) {
-                                Text(
-                                    text = channel.metaLine,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
                         }
                     }
+                }
+            }
 
-                    // Stream selector pills: show exact real streams from playlist (Auto only when 2+ streams exist)
-                    if (channel.streams.isNotEmpty()) {
+            // Sticky server selector bar stays pinned right beneath the video while scrolling through channels
+            if (channel.streams.isNotEmpty()) {
+                stickyHeader(key = "sticky_server_selector") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.background),
+                    ) {
                         LazyRow(
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (channel.streams.size > 1) {
@@ -740,7 +751,65 @@ fun TvPlayerScreen(
                                 )
                             }
                         }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                     }
+                }
+            }
+
+            if (favoriteChannels.isNotEmpty()) {
+                item(key = "favorite_channels_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = Color(0xFFFFC107),
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.tv_favorite_channels),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                }
+                item(key = "favorite_channels_row") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(favoriteChannels, key = { "fav_player_${it.id}" }) { fav ->
+                            val isCurrent = fav.id == channel.id
+                            TvChannelGridCell(
+                                channel = fav,
+                                imageLoader = imageLoader,
+                                onClick = { if (!isCurrent) onSelectChannel(fav) },
+                                modifier = Modifier
+                                    .width(78.dp)
+                                    .then(
+                                        if (isCurrent) {
+                                            Modifier
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .border(
+                                                    width = 1.5.dp,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    shape = RoundedCornerShape(14.dp),
+                                                )
+                                                .padding(2.dp)
+                                        } else {
+                                            Modifier
+                                        }
+                                    ),
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
             }
 

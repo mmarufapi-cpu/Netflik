@@ -122,10 +122,16 @@ fun SectionListScreen(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 items(items, key = { "sec_${it.uniqueKey}" }) { item ->
+                    val ratingOrYear = when {
+                        item.voteAverage > 0.0 -> "★ ${item.formattedRating}"
+                        item.year.isNotEmpty() -> item.year
+                        else -> null
+                    }
                     MediaGridCard(
                         item = item,
                         onClick = { onItemClick(item) },
-                        showMetaLine = true,
+                        badgeText = ratingOrYear,
+                        showMetaLine = false,
                     )
                 }
             }

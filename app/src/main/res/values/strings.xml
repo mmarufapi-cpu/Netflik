@@ -133,6 +133,7 @@
     <string name="tv_auto_switch">Auto-switch streams</string>
     <string name="tv_auto_switch_sub">Move to the next link when one stops</string>
     <string name="tv_live_badge">LIVE</string>
+    <string name="tv_favorite_channels">Favorite channels</string>
     <string name="tv_other_channels">Other channels</string>
     <string name="tv_all_channels">All channels</string>
     <string name="tv_stream_unavailable">This stream is not responding</string>
@@ -154,4 +155,20 @@
     <string name="share_copy_link">Copy link</string>
     <string name="share_copied">Copied!</string>
     <string name="share_send_link">Share link</string>
+    <string name="action_download">Download</string>
+    <string name="action_downloading">Downloading %1$d%%</string>
+    <string name="action_downloaded_play">Downloaded • Play Offline</string>
+    <string name="action_cancel_download">Cancel</string>
+    <string name="action_delete_download">Delete</string>
+    <string name="action_retry_download">Retry</string>
+    <string name="download_preparing">Finding stream…</string>
+    <string name="download_checking_quality">Checking qualities…</string>
+    <string name="download_started">Download started</string>
+    <string name="download_no_stream">No downloadable stream found for this title.</string>
+    <string name="download_quality_title">Select Quality</string>
+    <string name="download_quality_subtitle">Available qualities for this stream</string>
+    <string name="library_tab_downloads">Downloads %1$d</string>
+    <string name="library_empty_downloads">No downloads yet.\nTap “Download” on any movie or episode to watch offline.</string>
+    <string name="settings_tv_mode_sub">Switch to live channels mode</string>
+    <string name="download_notification_permission_denied">Allow notifications to see live download progress.</string>
 </resources>

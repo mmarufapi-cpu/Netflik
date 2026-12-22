@@ -1,10 +1,21 @@
 package com.example.tv
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -39,11 +50,13 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -58,6 +71,7 @@ import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -73,17 +87,22 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -94,9 +113,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.animation.core.animateFloatAsState
+import kotlinx.coroutines.launch
 import coil.ImageLoader
 import coil.compose.SubcomposeAsyncImage
 import coil.decode.SvgDecoder
@@ -123,6 +144,7 @@ fun TvModeScreen(
     onSelectThemeMode: (String) -> Unit,
     onExitTvMode: () -> Unit,
     modifier: Modifier = Modifier,
+    isRefreshing: Boolean = false,
 ) {
     val context = LocalContext.current
     val svgImageLoader = remember(context) {
@@ -168,13 +190,8 @@ fun TvModeScreen(
     }
 
     val filteredChannels = remember(allChannels, searchQuery, filterState, favoriteIds) {
-        val q = searchQuery.trim().lowercase()
+        val rawQ = searchQuery.trim()
         val base = allChannels.filter { ch ->
-            val matchesQuery = q.isBlank() ||
-                ch.name.lowercase().contains(q) ||
-                ch.category.lowercase().contains(q) ||
-                ch.country.lowercase().contains(q) ||
-                ch.language.lowercase().contains(q)
             val matchesCat = filterState.selectedCategory == "All" ||
                 ch.category.equals(filterState.selectedCategory, ignoreCase = true)
             val matchesCountry = filterState.selectedCountry == "All" ||
@@ -182,12 +199,17 @@ fun TvModeScreen(
             val matchesFav = !filterState.favoritesOnly || ch.id in favoriteIds
             val matchesHd = !filterState.hdOnly || ch.hasHd
             val matchesMulti = !filterState.multiStreamOnly || ch.hasBackupLinks
-            matchesQuery && matchesCat && matchesCountry && matchesFav && matchesHd && matchesMulti
+            matchesCat && matchesCountry && matchesFav && matchesHd && matchesMulti
+        }
+        val searched = if (rawQ.isBlank()) {
+            base
+        } else {
+            TvChannelMatcher.filterAndRank(base, rawQ)
         }
         when (filterState.sortOrder) {
-            TvSortOrder.DEFAULT -> base
-            TvSortOrder.A_TO_Z -> base.sortedBy { it.name.lowercase() }
-            TvSortOrder.Z_TO_A -> base.sortedByDescending { it.name.lowercase() }
+            TvSortOrder.DEFAULT -> searched
+            TvSortOrder.A_TO_Z -> searched.sortedBy { it.name.lowercase() }
+            TvSortOrder.Z_TO_A -> searched.sortedByDescending { it.name.lowercase() }
         }
     }
 
@@ -204,7 +226,7 @@ fun TvModeScreen(
         if (selectedTab != TvTab.LIVE) {
             switchTab(TvTab.LIVE)
         } else {
-            onExitTvMode()
+            context.findActivity()?.finish()
         }
     }
 
@@ -233,6 +255,7 @@ fun TvModeScreen(
                     when (tab) {
                         TvTab.LIVE -> TvLiveFeedTab(
                             uiState = uiState,
+                            isRefreshing = isRefreshing,
                             allCount = allChannels.size,
                             categoryCounts = categoryCounts,
                             filteredChannels = filteredChannels,
@@ -244,7 +267,6 @@ fun TvModeScreen(
                             onOpenFilters = { showFiltersSheet = true },
                             onRetry = onRetry,
                             onChannelClick = { ch -> activeChannel = ch },
-                            onExitTvMode = onExitTvMode,
                         )
                         TvTab.FAVORITES -> TvFavoritesTab(
                             channels = favoriteChannels,
@@ -323,6 +345,7 @@ fun TvModeScreen(
             TvPlayerScreen(
                 channel = currentPlayerChannel,
                 allChannels = allChannels,
+                favoriteIds = favoriteIds,
                 isFavorite = currentPlayerChannel.id in favoriteIds,
                 autoSwitchEnabled = autoSwitchStreams,
                 imageLoader = svgImageLoader,
@@ -351,6 +374,7 @@ fun TvModeScreen(
 @Composable
 private fun TvLiveFeedTab(
     uiState: TvUiState,
+    isRefreshing: Boolean,
     allCount: Int,
     categoryCounts: List<Pair<String, Int>>,
     filteredChannels: List<TvChannel>,
@@ -362,97 +386,166 @@ private fun TvLiveFeedTab(
     onOpenFilters: () -> Unit,
     onRetry: () -> Unit,
     onChannelClick: (TvChannel) -> Unit,
-    onExitTvMode: () -> Unit,
 ) {
-    LazyColumn(
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+
+    val triggerPx = with(density) { 86.dp.toPx() }
+    val restingPx = with(density) { 64.dp.toPx() }
+    val maxPullPx = with(density) { 165.dp.toPx() }
+    val pullOffset = remember { Animatable(0f) }
+
+    val busyRefreshing = isRefreshing || uiState is TvUiState.Loading
+
+    LaunchedEffect(isRefreshing, busyRefreshing) {
+        if (isRefreshing) {
+            pullOffset.animateTo(
+                targetValue = restingPx,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+            )
+        } else if (!busyRefreshing && pullOffset.value > 0f) {
+            pullOffset.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.56f, stiffness = 280f),
+            )
+        }
+    }
+
+    val pullToRefreshConnection = remember(busyRefreshing, triggerPx, maxPullPx) {
+        object : NestedScrollConnection {
+            private fun isAtTop(): Boolean =
+                listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < 0f && pullOffset.value > 0f && source == NestedScrollSource.UserInput) {
+                    val consumed = available.y.coerceAtLeast(-pullOffset.value)
+                    val next = (pullOffset.value + consumed).coerceAtLeast(0f)
+                    scope.launch { pullOffset.snapTo(next) }
+                    return Offset(0f, consumed)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f && isAtTop() && !busyRefreshing) {
+                    val current = pullOffset.value
+                    val resistance = (1f - (current / maxPullPx)).coerceIn(0.16f, 0.62f)
+                    val next = (current + available.y * resistance).coerceIn(0f, maxPullPx)
+                    scope.launch { pullOffset.snapTo(next) }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                val current = pullOffset.value
+                if (current > 0f) {
+                    if (current >= triggerPx && !busyRefreshing) {
+                        onRetry()
+                        pullOffset.animateTo(
+                            targetValue = restingPx,
+                            animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+                        )
+                    } else if (!busyRefreshing) {
+                        pullOffset.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.56f, stiffness = 280f),
+                        )
+                    }
+                    return Velocity(0f, available.y)
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    val spinTransition = rememberInfiniteTransition(label = "tv_refresh_spin")
+    val spinDegrees by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "tv_refresh_angle",
+    )
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 124.dp),
+            .nestedScroll(pullToRefreshConnection),
     ) {
-        item(key = "tv_header") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .graphicsLayer {
+                    translationY = pullOffset.value * 0.78f
+                },
+            contentPadding = PaddingValues(top = 12.dp, bottom = 124.dp),
+        ) {
+            item(key = "tv_header") {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LiveTv,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(26.dp),
-                    )
-                    Column {
-                        Text(
-                            text = stringResource(R.string.tv_live_title),
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                        if (allCount > 0) {
-                            Text(
-                                text = "$allCount channels live",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Surface(
-                        onClick = onExitTvMode,
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .testTag("tv_movies_switch_pill"),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Movie,
-                                contentDescription = "Switch to Movies Mode",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
+                        Icon(
+                            imageVector = Icons.Rounded.LiveTv,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(26.dp),
+                        )
+                        Column {
                             Text(
-                                text = stringResource(R.string.tv_movie_switch_short),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
+                                text = stringResource(R.string.tv_live_title),
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onBackground,
-                                maxLines = 1,
                             )
+                            if (allCount > 0) {
+                                Text(
+                                    text = "$allCount channels live",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
-                    if (allCount > 0) {
-                        IconButton(
-                            onClick = onRetry,
-                            modifier = Modifier.testTag("tv_refresh_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Refresh channels",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                    IconButton(
+                        onClick = onRetry,
+                        enabled = !busyRefreshing,
+                        modifier = Modifier.testTag("tv_refresh_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh channels",
+                            tint = if (busyRefreshing) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.graphicsLayer {
+                                rotationZ = if (busyRefreshing) spinDegrees else 0f
+                            },
+                        )
                     }
                 }
+                Spacer(modifier = Modifier.height(14.dp))
             }
-            Spacer(modifier = Modifier.height(14.dp))
-        }
 
         item(key = "tv_search_filter_bar") {
             Row(
@@ -689,6 +782,210 @@ private fun TvLiveFeedTab(
                 }
             }
         }
+        }
+
+        // Rubber-band floating refresh pill indicator matching Movie Mode Home
+        val indicatorProgress = (pullOffset.value / triggerPx).coerceIn(0f, 1.3f)
+        if (pullOffset.value > 2f || isRefreshing) {
+            val ready = pullOffset.value >= triggerPx
+            val statusLabel = when {
+                isRefreshing -> stringResource(R.string.home_refreshing)
+                ready -> stringResource(R.string.home_release_refresh)
+                else -> stringResource(R.string.home_pull_refresh)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(top = 6.dp)
+                    .graphicsLayer {
+                        alpha = indicatorProgress.coerceIn(0f, 1f)
+                        translationY = (pullOffset.value * 0.42f - 18f).coerceAtLeast(-20f)
+                        val s = 0.85f + 0.15f * indicatorProgress.coerceIn(0f, 1f)
+                        scaleX = s
+                        scaleY = s
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color(0xE6141418),
+                    tonalElevation = 6.dp,
+                    shadowElevation = 8.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (isRefreshing) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.primary,
+                                strokeWidth = 2.2.dp,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowDownward,
+                                contentDescription = null,
+                                tint = if (ready) MaterialTheme.colorScheme.primary else Color.White,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .graphicsLayer {
+                                        rotationZ = (indicatorProgress.coerceIn(0f, 1f)) * 180f
+                                    },
+                            )
+                        }
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private object TvChannelMatcher {
+    private val aliasMap = mapOf(
+        "bd" to listOf("bangladesh", "bengali", "bangla"),
+        "bangla" to listOf("bengali", "bangladesh", "bd"),
+        "bengali" to listOf("bangla", "bangladesh"),
+        "in" to listOf("india", "hindi"),
+        "ind" to listOf("india", "hindi"),
+        "indian" to listOf("india", "hindi"),
+        "pk" to listOf("pakistan", "urdu"),
+        "pak" to listOf("pakistan", "urdu"),
+        "us" to listOf("united states", "usa", "america"),
+        "usa" to listOf("united states", "america"),
+        "uk" to listOf("united kingdom", "britain", "england"),
+        "kr" to listOf("south korea", "korea", "korean"),
+        "jp" to listOf("japan", "japanese"),
+        "tr" to listOf("turkey", "turkish"),
+        "fr" to listOf("france", "french"),
+        "de" to listOf("germany", "german"),
+        "es" to listOf("spain", "spanish"),
+        "it" to listOf("italy", "italian"),
+        "ru" to listOf("russia", "russian"),
+        "cn" to listOf("china", "chinese"),
+        "ae" to listOf("united arab emirates", "uae", "dubai", "arabic"),
+        "uae" to listOf("united arab emirates", "arabic"),
+        "sa" to listOf("saudi arabia", "arabic"),
+        "sport" to listOf("sports", "cricket", "football", "soccer"),
+        "cricket" to listOf("sports", "cricket"),
+        "football" to listOf("sports", "soccer"),
+        "movie" to listOf("movies", "cinema", "film"),
+        "film" to listOf("movies", "cinema"),
+        "cartoon" to listOf("kids", "animation", "children"),
+        "kid" to listOf("kids", "children", "animation"),
+        "islamic" to listOf("religious", "islam", "quran", "peace"),
+        "song" to listOf("music"),
+        "songs" to listOf("music"),
+        "doc" to listOf("documentary"),
+        "docs" to listOf("documentary"),
+        "fhd" to listOf("1080", "fhd"),
+        "hd" to listOf("hd", "fhd", "1080", "720", "4k"),
+    )
+
+    private fun norm(s: String): String =
+        s.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+
+    private fun isCloseToken(a: String, b: String): Boolean {
+        if (a == b || b.startsWith(a) || (a.length >= 3 && b.contains(a))) return true
+        if (a.length < 4 || b.length < 4 || kotlin.math.abs(a.length - b.length) > 1) return false
+        var mismatches = 0
+        var i = 0
+        var j = 0
+        while (i < a.length && j < b.length) {
+            if (a[i] == b[j]) {
+                i++
+                j++
+            } else {
+                mismatches++
+                if (mismatches > 1) return false
+                if (a.length == b.length) {
+                    if (i + 1 < a.length && a[i] == b[j + 1] && a[i + 1] == b[j]) {
+                        i += 2
+                        j += 2
+                    } else {
+                        i++
+                        j++
+                    }
+                } else if (a.length > b.length) {
+                    i++
+                } else {
+                    j++
+                }
+            }
+        }
+        return mismatches + (a.length - i) + (b.length - j) <= 1
+    }
+
+    fun filterAndRank(channels: List<TvChannel>, rawQuery: String): List<TvChannel> {
+        val normQ = norm(rawQuery)
+        if (normQ.isBlank()) return channels
+        val noSpaceQ = normQ.replace(" ", "")
+        val tokens = normQ.split(" ").filter { it.isNotBlank() && it != "tv" && it != "channel" && it != "live" }
+            .ifEmpty { normQ.split(" ").filter { it.isNotBlank() } }
+
+        val scored = ArrayList<Pair<TvChannel, Int>>(channels.size / 4 + 1)
+        for (ch in channels) {
+            val nameNorm = norm(ch.name)
+            val nameNoSpace = nameNorm.replace(" ", "")
+            val catNorm = norm(ch.category)
+            val countryNorm = norm(ch.country)
+            val langNorm = norm(ch.language)
+            val qualityNorm = ch.streams.joinToString(" ") { it.quality.lowercase() }
+            val haystack = "$nameNorm $catNorm $countryNorm $langNorm $qualityNorm"
+            val hayTokens = haystack.split(" ").filter { it.isNotBlank() }
+
+            var score = 0
+            when {
+                nameNorm == normQ || nameNoSpace == noSpaceQ -> score += 120
+                nameNorm.startsWith(normQ) || nameNoSpace.startsWith(noSpaceQ) -> score += 90
+                nameNorm.contains(normQ) || nameNoSpace.contains(noSpaceQ) -> score += 65
+            }
+
+            var allMatched = true
+            for (tok in tokens) {
+                val aliases = aliasMap[tok].orEmpty()
+                val directHit = nameNorm.contains(tok) || catNorm.contains(tok) ||
+                    countryNorm.contains(tok) || langNorm.contains(tok) || qualityNorm.contains(tok)
+                val aliasHit = aliases.any { al -> haystack.contains(al) }
+                val fuzzyHit = if (!directHit && !aliasHit && tok.length >= 4) {
+                    hayTokens.any { ht -> isCloseToken(tok, ht) }
+                } else false
+
+                if (!directHit && !aliasHit && !fuzzyHit) {
+                    allMatched = false
+                    break
+                }
+                score += when {
+                    nameNorm.contains(tok) -> 28
+                    countryNorm.contains(tok) || langNorm.contains(tok) -> 20
+                    catNorm.contains(tok) -> 18
+                    aliasHit -> 14
+                    else -> 10
+                }
+            }
+
+            if (allMatched && score > 0) {
+                if (!ch.logoUrl.isNullOrBlank()) score += 4
+                if (ch.hasHd) score += 2
+                if (ch.hasBackupLinks) score += 2
+                scored.add(ch to score)
+            }
+        }
+        return scored.sortedByDescending { it.second }.map { it.first }
     }
 }
 
@@ -697,22 +994,41 @@ private fun TvLoadingGrid() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 8.dp),
+            .padding(horizontal = 18.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        // Category chips shimmer row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(64.dp, 88.dp, 76.dp, 92.dp).forEach { chipW ->
+                Box(
+                    modifier = Modifier
+                        .width(chipW)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(50))
+                        .shimmerEffect(),
+                )
+            }
+        }
+
         Text(
             text = stringResource(R.string.tv_loading_channels),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        repeat(5) {
+
+        repeat(6) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 repeat(4) {
                     Column(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -724,9 +1040,16 @@ private fun TvLoadingGrid() {
                         )
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(0.75f)
+                                .fillMaxWidth(0.78f)
                                 .height(10.dp)
                                 .clip(RoundedCornerShape(6.dp))
+                                .shimmerEffect(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.45f)
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(5.dp))
                                 .shimmerEffect(),
                         )
                     }

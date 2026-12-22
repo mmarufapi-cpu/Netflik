@@ -434,9 +434,24 @@ class TmdbRepository(
             intent?.languageCode?.let { lang ->
                 params.add("with_original_language=$lang")
             }
-            intent?.year?.let { yr ->
-                if (isMovie) params.add("primary_release_year=$yr")
-                else params.add("first_air_date_year=$yr")
+            intent?.originCountryCode?.let { country ->
+                params.add("with_origin_country=$country")
+            }
+            when {
+                intent?.year != null -> {
+                    val yr = intent.year
+                    if (isMovie) params.add("primary_release_year=$yr")
+                    else params.add("first_air_date_year=$yr")
+                }
+                intent?.yearStart != null && intent.yearEnd != null -> {
+                    if (isMovie) {
+                        params.add("primary_release_date.gte=${intent.yearStart}-01-01")
+                        params.add("primary_release_date.lte=${intent.yearEnd}-12-31")
+                    } else {
+                        params.add("first_air_date.gte=${intent.yearStart}-01-01")
+                        params.add("first_air_date.lte=${intent.yearEnd}-12-31")
+                    }
+                }
             }
             val endpoint = if (isMovie) "/discover/movie" else "/discover/tv"
             return "$endpoint?${params.joinToString("&")}"
@@ -1453,77 +1468,90 @@ class TmdbRepository(
         )
     }
 
+    private fun JSONObject.nonNullString(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        return optString(key).trim().takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+    }
+
     suspend fun getPersonDetail(personId: Int): ApiResult<PersonDetail> = coroutineScope {
-        when (val result = tmdbFetch("/person/$personId?append_to_response=combined_credits")) {
-            is ApiResult.MissingToken -> ApiResult.MissingToken
-            is ApiResult.Error -> ApiResult.Error(result.message)
-            is ApiResult.Success -> {
-                val obj = result.data
-                val name = obj.optString("name").ifBlank { "Unknown" }
-                val biography = obj.optString("biography").takeIf { it != "null" }.orEmpty()
-                val birthday = obj.optString("birthday").takeIf { it.isNotBlank() && it != "null" }
-                val deathday = obj.optString("deathday").takeIf { it.isNotBlank() && it != "null" }
-                val placeOfBirth = obj.optString("place_of_birth").takeIf { it.isNotBlank() && it != "null" }
-                val knownForDepartment = obj.optString("known_for_department").takeIf { it.isNotBlank() && it != "null" }
-                val profilePath = obj.optString("profile_path").takeIf { it.isNotBlank() && it != "null" }
+        val primaryResult = tmdbFetch("/person/$personId?append_to_response=combined_credits")
+        if (primaryResult is ApiResult.MissingToken) return@coroutineScope ApiResult.MissingToken
 
-                val creditsObj = obj.optJSONObject("combined_credits")
-                val merged = LinkedHashMap<String, MediaItem>()
-
-                fun collectCredits(arr: JSONArray?, defaultType: String? = null) {
-                    if (arr == null) return
-                    for (i in 0 until arr.length()) {
-                        val entry = arr.optJSONObject(i) ?: continue
-                        val rawType = entry.optString("media_type").takeIf { it == "movie" || it == "tv" }
-                        val inferredType = rawType ?: defaultType ?: when {
-                            entry.has("name") || entry.has("first_air_date") -> "tv"
-                            else -> "movie"
-                        }
-                        val item = parseMediaObject(entry, forcedMediaType = inferredType) ?: continue
-                        merged.putIfAbsent(item.uniqueKey, item)
-                    }
+        val baseObj: JSONObject = when (primaryResult) {
+            is ApiResult.Success -> primaryResult.data
+            is ApiResult.Error -> {
+                when (val fallbackPerson = tmdbFetch("/person/$personId")) {
+                    is ApiResult.MissingToken -> return@coroutineScope ApiResult.MissingToken
+                    is ApiResult.Success -> fallbackPerson.data
+                    is ApiResult.Error -> return@coroutineScope ApiResult.Error(primaryResult.message)
                 }
+            }
+            is ApiResult.MissingToken -> return@coroutineScope ApiResult.MissingToken
+        }
 
-                collectCredits(creditsObj?.optJSONArray("cast"))
-                collectCredits(creditsObj?.optJSONArray("crew"))
+        val name = baseObj.nonNullString("name") ?: "Unknown"
+        val biography = baseObj.nonNullString("biography").orEmpty()
+        val birthday = baseObj.nonNullString("birthday")
+        val deathday = baseObj.nonNullString("deathday")
+        val placeOfBirth = baseObj.nonNullString("place_of_birth")
+        val knownForDepartment = baseObj.nonNullString("known_for_department")
+        val profilePath = baseObj.nonNullString("profile_path")
 
-                // Fallback to separate movie/tv credit endpoints if combined_credits came back empty
-                if (merged.isEmpty()) {
-                    val movieCreditsDeferred = async { tmdbFetch("/person/$personId/movie_credits") }
-                    val tvCreditsDeferred = async { tmdbFetch("/person/$personId/tv_credits") }
-                    val movieRes = movieCreditsDeferred.await()
-                    val tvRes = tvCreditsDeferred.await()
-                    if (movieRes is ApiResult.Success) {
-                        collectCredits(movieRes.data.optJSONArray("cast"), defaultType = "movie")
-                        collectCredits(movieRes.data.optJSONArray("crew"), defaultType = "movie")
-                    }
-                    if (tvRes is ApiResult.Success) {
-                        collectCredits(tvRes.data.optJSONArray("cast"), defaultType = "tv")
-                        collectCredits(tvRes.data.optJSONArray("crew"), defaultType = "tv")
-                    }
+        val creditsObj = baseObj.optJSONObject("combined_credits")
+        val merged = LinkedHashMap<String, MediaItem>()
+
+        fun collectCredits(arr: JSONArray?, defaultType: String? = null) {
+            if (arr == null) return
+            for (i in 0 until arr.length()) {
+                val entry = arr.optJSONObject(i) ?: continue
+                val rawType = entry.nonNullString("media_type")?.lowercase()?.takeIf { it == "movie" || it == "tv" }
+                val inferredType = rawType ?: defaultType ?: when {
+                    entry.nonNullString("name") != null || entry.nonNullString("first_air_date") != null -> "tv"
+                    else -> "movie"
                 }
-
-                val sortedCredits = merged.values.sortedWith(
-                    compareByDescending<MediaItem> { !it.posterPath.isNullOrBlank() }
-                        .thenByDescending { it.popularity }
-                        .thenByDescending { it.voteCount }
-                )
-
-                ApiResult.Success(
-                    PersonDetail(
-                        id = obj.optInt("id", personId),
-                        name = name,
-                        biography = biography,
-                        birthday = birthday,
-                        deathday = deathday,
-                        placeOfBirth = placeOfBirth,
-                        knownForDepartment = knownForDepartment,
-                        profilePath = profilePath,
-                        credits = sortedCredits,
-                    )
-                )
+                val item = parseMediaObject(entry, forcedMediaType = inferredType) ?: continue
+                merged.putIfAbsent(item.uniqueKey, item)
             }
         }
+
+        collectCredits(creditsObj?.optJSONArray("cast"))
+        collectCredits(creditsObj?.optJSONArray("crew"))
+
+        // Always fall back to separate movie/tv credit endpoints if combined_credits failed or came back empty
+        if (merged.isEmpty()) {
+            val movieCreditsDeferred = async { tmdbFetch("/person/$personId/movie_credits") }
+            val tvCreditsDeferred = async { tmdbFetch("/person/$personId/tv_credits") }
+            val movieRes = movieCreditsDeferred.await()
+            val tvRes = tvCreditsDeferred.await()
+            if (movieRes is ApiResult.Success) {
+                collectCredits(movieRes.data.optJSONArray("cast"), defaultType = "movie")
+                collectCredits(movieRes.data.optJSONArray("crew"), defaultType = "movie")
+            }
+            if (tvRes is ApiResult.Success) {
+                collectCredits(tvRes.data.optJSONArray("cast"), defaultType = "tv")
+                collectCredits(tvRes.data.optJSONArray("crew"), defaultType = "tv")
+            }
+        }
+
+        val sortedCredits = merged.values.sortedWith(
+            compareByDescending<MediaItem> { !it.posterPath.isNullOrBlank() || !it.backdropPath.isNullOrBlank() }
+                .thenByDescending { it.popularity }
+                .thenByDescending { it.voteCount }
+        )
+
+        ApiResult.Success(
+            PersonDetail(
+                id = baseObj.optInt("id", personId),
+                name = name,
+                biography = biography,
+                birthday = birthday,
+                deathday = deathday,
+                placeOfBirth = placeOfBirth,
+                knownForDepartment = knownForDepartment,
+                profilePath = profilePath,
+                credits = sortedCredits,
+            )
+        )
     }
 
     suspend fun getMediaDetail(mediaType: String, id: Int): ApiResult<MediaDetail> {
@@ -1657,19 +1685,24 @@ class TmdbRepository(
     private fun parseMediaObject(obj: JSONObject, forcedMediaType: String? = null): MediaItem? {
         val id = obj.optInt("id", -1)
         if (id <= 0) return null
-        val type = forcedMediaType ?: obj.optString("media_type").ifBlank { "movie" }
+        val type = forcedMediaType ?: obj.nonNullString("media_type")?.lowercase()?.takeIf { it == "movie" || it == "tv" } ?: "movie"
         val title = if (type == "tv") {
-            obj.optString("name").ifBlank { obj.optString("original_name") }
+            obj.nonNullString("name")
+                ?: obj.nonNullString("original_name")
+                ?: obj.nonNullString("title")
+                ?: obj.nonNullString("original_title")
         } else {
-            obj.optString("title").ifBlank { obj.optString("original_title") }
-        }
-        if (title.isBlank()) return null
+            obj.nonNullString("title")
+                ?: obj.nonNullString("original_title")
+                ?: obj.nonNullString("name")
+                ?: obj.nonNullString("original_name")
+        } ?: return null
 
         val releaseDate = if (type == "tv") {
-            obj.optString("first_air_date")
+            obj.nonNullString("first_air_date") ?: obj.nonNullString("release_date")
         } else {
-            obj.optString("release_date")
-        }.takeIf { it.isNotBlank() && it != "null" }
+            obj.nonNullString("release_date") ?: obj.nonNullString("first_air_date")
+        }
 
         val genreIdsArray = obj.optJSONArray("genre_ids")
         val genreIds = buildList {
@@ -1684,14 +1717,14 @@ class TmdbRepository(
             id = id,
             mediaType = type,
             title = title,
-            overview = obj.optString("overview").takeIf { it != "null" }.orEmpty(),
-            posterPath = obj.optString("poster_path").takeIf { it.isNotBlank() && it != "null" },
-            backdropPath = obj.optString("backdrop_path").takeIf { it.isNotBlank() && it != "null" },
+            overview = obj.nonNullString("overview").orEmpty(),
+            posterPath = obj.nonNullString("poster_path"),
+            backdropPath = obj.nonNullString("backdrop_path"),
             releaseDate = releaseDate,
             voteAverage = obj.optDouble("vote_average", 0.0),
             voteCount = obj.optInt("vote_count", 0),
             genreIds = genreIds,
-            originalLanguage = obj.optString("original_language").takeIf { it.isNotBlank() && it != "null" },
+            originalLanguage = obj.nonNullString("original_language"),
             popularity = obj.optDouble("popularity", 0.0),
         ).also(::indexItem)
     }

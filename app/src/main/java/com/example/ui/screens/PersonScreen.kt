@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -61,8 +63,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import coil.size.Precision
-import coil.size.Size
 import com.example.R
 import com.example.data.CastMember
 import com.example.data.MediaItem
@@ -198,17 +198,13 @@ fun PersonScreen(
                                         color = MaterialTheme.colorScheme.primary,
                                     )
                                     val photoUrl = detail.profileUrl ?: member.profileUrl
-                                    if (photoUrl != null) {
+                                    if (!photoUrl.isNullOrBlank()) {
                                         val context = LocalContext.current
                                         AsyncImage(
-                                            model = remember(photoUrl) {
-                                                ImageRequest.Builder(context)
-                                                    .data(photoUrl)
-                                                    .size(Size(200, 200))
-                                                    .precision(Precision.INEXACT)
-                                                    .crossfade(160)
-                                                    .build()
-                                            },
+                                            model = ImageRequest.Builder(context)
+                                                .data(photoUrl)
+                                                .crossfade(true)
+                                                .build(),
                                             contentDescription = detail.name,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
@@ -266,57 +262,13 @@ fun PersonScreen(
                             }
                         }
 
-                        // Expandable biography
-                        if (detail.biography.isNotBlank()) {
-                            item(key = "person_bio", span = { GridItemSpan(maxLineSpan) }) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 4.dp)
-                                        .animateContentSize(),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.person_bio_title),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                    )
-                                    Text(
-                                        text = detail.biography,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = if (bioExpanded) Int.MAX_VALUE else 3,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (detail.biography.length > 150) {
-                                        Text(
-                                            text = stringResource(
-                                                if (bioExpanded) R.string.person_show_less else R.string.person_read_more
-                                            ),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .clickable { bioExpanded = !bioExpanded }
-                                                .padding(vertical = 4.dp, horizontal = 2.dp)
-                                                .testTag("person_bio_toggle"),
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                }
-                            }
-                        }
-
-                        // Filmography heading + All / Movies / TV Shows filter chips
+                        // Filmography heading + All / Movies / TV Shows filter chips shown immediately below header
                         item(key = "person_credits_header", span = { GridItemSpan(maxLineSpan) }) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 4.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
                                     text = stringResource(R.string.person_filmography_title),
@@ -327,6 +279,9 @@ fun PersonScreen(
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
                                 ) {
                                     val filters = listOf(
                                         0 to "${stringResource(R.string.person_filter_all)} (${detail.credits.size})",
@@ -376,8 +331,52 @@ fun PersonScreen(
                                     item = item,
                                     onClick = { onItemClick(item) },
                                     badgeText = ratingOrYear,
-                                    showMetaLine = true,
+                                    showMetaLine = false,
                                 )
+                            }
+                        }
+
+                        // Expandable biography placed cleanly beneath the filmography grid
+                        if (detail.biography.isNotBlank()) {
+                            item(key = "person_bio", span = { GridItemSpan(maxLineSpan) }) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                                        .animateContentSize(),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.person_bio_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                    )
+                                    Text(
+                                        text = detail.biography,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = if (bioExpanded) Int.MAX_VALUE else 4,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (detail.biography.length > 180) {
+                                        Text(
+                                            text = stringResource(
+                                                if (bioExpanded) R.string.person_show_less else R.string.person_read_more
+                                            ),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable { bioExpanded = !bioExpanded }
+                                                .padding(vertical = 4.dp, horizontal = 2.dp)
+                                                .testTag("person_bio_toggle"),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -445,16 +444,25 @@ private fun PersonSkeletonView(member: CastMember) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                repeat(3) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(if (it == 2) 0.65f else 1f)
-                            .height(14.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .shimmerEffect(),
-                    )
+                Box(
+                    modifier = Modifier
+                        .width(136.dp)
+                        .height(22.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .shimmerEffect(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    repeat(3) {
+                        Box(
+                            modifier = Modifier
+                                .width(if (it == 0) 76.dp else 94.dp)
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .shimmerEffect(),
+                        )
+                    }
                 }
             }
         }

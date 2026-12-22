@@ -41,7 +41,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -115,6 +114,7 @@ data class PlayerLaunchArgs(
     val imdbId: String? = null,
     val totalEpisodesInSeason: Int = 1,
     val initialSourceId: String = AUTO_SOURCE_ID,
+    val launchNonce: Long = 0L,
 )
 
 @Composable
@@ -147,7 +147,7 @@ fun PlayerRoute(
         }.ifEmpty { listOf(StreamSources.sources.first()) }
     }
 
-    var selectedMode by remember(args.item.uniqueKey) {
+    var selectedMode by remember(args.item.uniqueKey, args.launchNonce) {
         mutableStateOf(
             when {
                 args.initialSourceId == AUTO_SOURCE_ID -> AUTO_SOURCE_ID
@@ -157,13 +157,13 @@ fun PlayerRoute(
         )
     }
 
-    var currentSeason by remember(args.item.uniqueKey, args.season) {
+    var currentSeason by remember(args.item.uniqueKey, args.season, args.launchNonce) {
         mutableIntStateOf(args.season)
     }
-    var currentEpisode by remember(args.item.uniqueKey, args.season, args.episode) {
+    var currentEpisode by remember(args.item.uniqueKey, args.season, args.episode, args.launchNonce) {
         mutableIntStateOf(args.episode)
     }
-    var currentTotalEpisodes by remember(args.item.uniqueKey, args.season, args.totalEpisodesInSeason) {
+    var currentTotalEpisodes by remember(args.item.uniqueKey, args.season, args.totalEpisodesInSeason, args.launchNonce) {
         mutableIntStateOf(maxOf(args.totalEpisodesInSeason, args.episode))
     }
 
@@ -173,20 +173,16 @@ fun PlayerRoute(
         }
     }
 
-    var autoRankingEpoch by remember(args.item.uniqueKey, currentSeason, currentEpisode) {
-        mutableIntStateOf(0)
-    }
-    val autoOrder = remember(usableSources, autoRankingEpoch) {
-        StreamHealthTracker.rankSources(usableSources)
-    }
+    // Auto mode always starts fresh from Stream 1 and tries streams in exact order (Stream 1 -> Stream 2 -> ...)
+    val autoOrder = remember(usableSources) { usableSources }
 
-    var autoSourceIndex by remember(args.item.uniqueKey, currentSeason, currentEpisode) {
+    var autoSourceIndex by remember(args.item.uniqueKey, currentSeason, currentEpisode, args.launchNonce) {
         mutableIntStateOf(0)
     }
-    var triedSourceIds by remember(args.item.uniqueKey, currentSeason, currentEpisode) {
+    var triedSourceIds by remember(args.item.uniqueKey, currentSeason, currentEpisode, args.launchNonce) {
         mutableStateOf<Set<String>>(emptySet())
     }
-    var allAutoFailed by remember(args.item.uniqueKey, currentSeason, currentEpisode) {
+    var allAutoFailed by remember(args.item.uniqueKey, currentSeason, currentEpisode, args.launchNonce) {
         mutableStateOf(false)
     }
 
@@ -210,7 +206,6 @@ fun PlayerRoute(
     var showSlowHint by remember { mutableStateOf(false) }
 
     var showSourceSheet by remember { mutableStateOf(false) }
-    var showAudioSheet by remember { mutableStateOf(false) }
     var showEpisodesSheet by remember { mutableStateOf(false) }
     var isLandscapeFullscreen by remember { mutableStateOf(false) }
     var overlayControlsVisible by remember { mutableStateOf(true) }
@@ -222,7 +217,7 @@ fun PlayerRoute(
 
     val inFullscreenMode = isDeviceLandscape || isLandscapeFullscreen || customView != null
     val isAutoMode = selectedMode == AUTO_SOURCE_ID
-    val anySheetOpen = showSourceSheet || showAudioSheet || showEpisodesSheet
+    val anySheetOpen = showSourceSheet || showEpisodesSheet
 
     val activeSource = remember(selectedMode, autoSourceIndex, autoOrder, usableSources) {
         if (isAutoMode) {
@@ -308,7 +303,6 @@ fun PlayerRoute(
         triedSourceIds = emptySet()
         allAutoFailed = false
         autoSourceIndex = 0
-        autoRankingEpoch += 1
         resetAttemptState()
         autoSwitchNotice = null
         onSourceChanged(AUTO_SOURCE_ID)
@@ -945,26 +939,6 @@ fun PlayerRoute(
                                     }
                                 }
                                 Surface(
-                                    onClick = {
-                                        scanTracksSignal += 1
-                                        showAudioSheet = true
-                                    },
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("open_audio_sheet_button"),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ClosedCaption,
-                                            contentDescription = stringResource(R.string.action_audio_subtitles),
-                                            tint = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                }
-                                Surface(
                                     onClick = { showSourceSheet = true },
                                     shape = RoundedCornerShape(24.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1231,29 +1205,6 @@ fun PlayerRoute(
 
                 Surface(
                     onClick = {
-                        controlsToggleTick += 1
-                        scanTracksSignal += 1
-                        showAudioSheet = true
-                    },
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.62f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("landscape_audio_button"),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.ClosedCaption,
-                            contentDescription = stringResource(R.string.action_audio_subtitles),
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = {
                         dismissCustomViewIfAny()
                         isLandscapeFullscreen = false
                     },
@@ -1287,37 +1238,6 @@ fun PlayerRoute(
             onDismiss = { showSourceSheet = false },
             onSelectMode = ::switchToMode,
             isSourceUsable = ::isSourceUsable,
-        )
-    }
-
-    if (showAudioSheet) {
-        PlayerAudioSubtitlesSheet(
-            tracks = tracksSnapshot,
-            preferredAudioLang = preferredAudioLang,
-            preferredSubtitleLang = preferredSubtitleLang,
-            selectedSpeed = selectedSpeed,
-            onDismiss = { showAudioSheet = false },
-            onSelectLiveAudio = { index, langCode ->
-                selectAudioSignal = (selectAudioSignal.first + 1) to index.toString()
-                if (langCode.isNotBlank()) onSelectPreferredAudio(langCode.substringBefore("-").substringBefore("_"))
-            },
-            onSelectPreferredAudio = { langCode ->
-                onSelectPreferredAudio(langCode)
-                selectAudioSignal = (selectAudioSignal.first + 1) to langCode
-            },
-            onSelectLiveSubtitle = { selector, langCode ->
-                selectSubtitleSignal = (selectSubtitleSignal.first + 1) to selector
-                onSelectPreferredSubtitle(if (langCode == "off") "off" else langCode.substringBefore("-").substringBefore("_"))
-            },
-            onSelectPreferredSubtitle = { langCode ->
-                onSelectPreferredSubtitle(langCode)
-                selectSubtitleSignal = (selectSubtitleSignal.first + 1) to langCode
-            },
-            onSelectSpeed = { speed ->
-                selectedSpeed = speed
-                playbackSpeedSignal = (playbackSpeedSignal.first + 1) to speed
-            },
-            onOpenStreamsSheet = { showSourceSheet = true },
         )
     }
 

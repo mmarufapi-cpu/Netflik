@@ -533,9 +533,15 @@ fun SearchScreen(
                                 .testTag("search_results_grid"),
                         ) {
                             items(results, key = { it.uniqueKey }) { item ->
+                                val ratingOrYear = when {
+                                    item.voteAverage > 0.0 -> "★ ${item.formattedRating}"
+                                    item.year.isNotEmpty() -> item.year
+                                    else -> null
+                                }
                                 MediaGridCard(
                                     item = item,
                                     onClick = { onItemClick(item) },
+                                    badgeText = ratingOrYear,
                                     showMetaLine = false,
                                 )
                             }

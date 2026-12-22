@@ -219,37 +219,46 @@ class IptvRepository(
         }
     }
 
-    suspend fun loadChannels(forceRefresh: Boolean = false): List<TvChannel> = coroutineScope {
+    suspend fun loadChannels(forceRefresh: Boolean = false): List<TvChannel> = withContext(Dispatchers.Default) {
         if (!forceRefresh) {
-            cachedChannels?.takeIf { it.isNotEmpty() }?.let { return@coroutineScope it }
+            cachedChannels?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
         }
 
-        val m3uDeferred = async { fetchString(IptvPlaylists.ALL_CHANNELS_URL) }
-        val channelsMetaDeferred = async { fetchString(IptvPlaylists.API_CHANNELS) }
-        val countriesDeferred = async { fetchString(IptvPlaylists.API_COUNTRIES) }
-        val languagesDeferred = async { fetchString(IptvPlaylists.API_LANGUAGES) }
+        val (rawEntries, countriesBody, languagesBody, channelsMetaBody) = coroutineScope {
+            val m3uDeferred = async(Dispatchers.IO) { fetchString(IptvPlaylists.ALL_CHANNELS_URL) }
+            val channelsMetaDeferred = async(Dispatchers.IO) { fetchString(IptvPlaylists.API_CHANNELS) }
+            val countriesDeferred = async(Dispatchers.IO) { fetchString(IptvPlaylists.API_COUNTRIES) }
+            val languagesDeferred = async(Dispatchers.IO) { fetchString(IptvPlaylists.API_LANGUAGES) }
 
-        var rawEntries = m3uDeferred.await()?.let { M3uParser.parseRaw(it) }.orEmpty()
+            var parsed = m3uDeferred.await()?.let { M3uParser.parseRaw(it) }.orEmpty()
 
-        // Fallback to category playlists if index.m3u failed
-        if (rawEntries.isEmpty()) {
-            val fallbackJobs = IptvPlaylists.fallbackCategoryPlaylists.map { pl ->
-                async {
-                    val body = fetchString(pl.url)
-                    if (body != null) M3uParser.parseRaw(body, fallbackGroup = pl.title) else emptyList()
+            // Fallback to category playlists if index.m3u failed
+            if (parsed.isEmpty()) {
+                val fallbackJobs = IptvPlaylists.fallbackCategoryPlaylists.map { pl ->
+                    async(Dispatchers.IO) {
+                        val body = fetchString(pl.url)
+                        if (body != null) M3uParser.parseRaw(body, fallbackGroup = pl.title) else emptyList()
+                    }
                 }
+                parsed = fallbackJobs.flatMap { it.await() }
             }
-            rawEntries = fallbackJobs.flatMap { it.await() }
+
+            if (parsed.isEmpty()) {
+                throw IOException("Unable to load IPTV playlists. Check your connection and retry.")
+            }
+
+            Quadruple(
+                parsed,
+                countriesDeferred.await(),
+                languagesDeferred.await(),
+                channelsMetaDeferred.await(),
+            )
         }
 
-        if (rawEntries.isEmpty()) {
-            throw IOException("Unable to load IPTV playlists. Check your connection and retry.")
-        }
-
-        // Parse real iptv-org metadata so Countries & Languages are derived strictly from the channels themselves
-        val countriesMap = parseNameMap(countriesDeferred.await(), codeKey = "code", nameKey = "name")
-        val languagesMap = parseNameMap(languagesDeferred.await(), codeKey = "code", nameKey = "name")
-        val channelsMetaMap = parseChannelsMeta(channelsMetaDeferred.await())
+        // Parse real iptv-org metadata off the main thread
+        val countriesMap = parseNameMap(countriesBody, codeKey = "code", nameKey = "name")
+        val languagesMap = parseNameMap(languagesBody, codeKey = "code", nameKey = "name")
+        val channelsMetaMap = parseChannelsMeta(channelsMetaBody)
 
         val grouped = LinkedHashMap<String, MutableList<RawM3uEntry>>()
         for (entry in rawEntries) {
@@ -357,3 +366,10 @@ class IptvRepository(
         }.getOrDefault(emptyMap())
     }
 }
+
+private data class Quadruple<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D,
+)

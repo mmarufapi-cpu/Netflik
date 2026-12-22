@@ -51,6 +51,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.download.OfflineVideoPlayerScreen
 import com.example.tv.TvModeScreen
 import com.example.ui.AppOverlay
 import com.example.ui.MainTab
@@ -85,7 +86,7 @@ private fun parseShareDeepLink(intent: Intent?): SharedDeepLink? {
     val uri = intent?.data ?: return null
     val isSupportedHttps = uri.scheme.equals("https", ignoreCase = true) &&
         uri.host.equals("netflik-landing-page.mmarufapi.workers.dev", ignoreCase = true) &&
-        (uri.path?.startsWith("/watch") == true)
+        (uri.path.isNullOrBlank() || uri.path == "/" || uri.path?.startsWith("/watch") == true)
     val isSupportedCustom = uri.scheme.equals("netflik", ignoreCase = true) &&
         uri.host.equals("watch", ignoreCase = true)
     if (!isSupportedHttps && !isSupportedCustom) return null
@@ -181,6 +182,7 @@ private fun NetflikApp(
     val personState by viewModel.personState.collectAsStateWithLifecycle()
     val watchlist by viewModel.watchlist.collectAsStateWithLifecycle()
     val watchHistory by viewModel.watchHistory.collectAsStateWithLifecycle()
+    val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
     val customTmdbToken by viewModel.customTmdbToken.collectAsStateWithLifecycle()
     val preferredSourceId by viewModel.preferredSourceId.collectAsStateWithLifecycle()
@@ -188,6 +190,7 @@ private fun NetflikApp(
     val profileIndex by viewModel.profileIndex.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val tvUiState by viewModel.tvUiState.collectAsStateWithLifecycle()
+    val isRefreshingTv by viewModel.isRefreshingTv.collectAsStateWithLifecycle()
     val tvFavorites by viewModel.tvFavorites.collectAsStateWithLifecycle()
     val tvAutoSwitch by viewModel.tvAutoSwitch.collectAsStateWithLifecycle()
     val preferredAudioLang by viewModel.preferredAudioLang.collectAsStateWithLifecycle()
@@ -200,8 +203,8 @@ private fun NetflikApp(
     val isSavingToken by viewModel.isSavingToken.collectAsStateWithLifecycle()
     val tokenError by viewModel.tokenError.collectAsStateWithLifecycle()
 
-    LaunchedEffect(startupReady, lastAppMode) {
-        if (startupReady && !modeInitialized) {
+    LaunchedEffect(startupReady, lastAppMode, pendingDeepLink) {
+        if (startupReady && !modeInitialized && pendingDeepLink == null) {
             isTvMode = (lastAppMode == "tv")
             modeInitialized = true
         }
@@ -313,8 +316,12 @@ private fun NetflikApp(
                         MainTab.WATCHLIST -> WatchlistScreen(
                             watchlist = watchlist,
                             watchHistory = watchHistory,
+                            downloads = downloads,
                             onItemClick = viewModel::openDetail,
                             onQuickPlay = { item, s, e -> viewModel.openPlayer(item, s, e) },
+                            onPlayOffline = viewModel::openOfflinePlayer,
+                            onCancelDownload = viewModel::cancelDownload,
+                            onDeleteDownload = viewModel::deleteDownload,
                             modifier = Modifier.fillMaxSize(),
                         )
                         MainTab.SETTINGS -> SettingsScreen(
@@ -331,6 +338,7 @@ private fun NetflikApp(
                             onOpenTokenDialog = viewModel::openTokenDialog,
                             onSelectDefaultSource = viewModel::setDefaultSource,
                             onClearRecentSearches = viewModel::clearRecentSearches,
+                            onOpenTvMode = { modeTransitionTargetTv = true },
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -401,6 +409,7 @@ private fun NetflikApp(
                 when (overlay) {
                     is AppOverlay.Detail -> "detail_${overlay.item.uniqueKey}"
                     is AppOverlay.Player -> "player_${overlay.args.item.uniqueKey}_${overlay.args.season}_${overlay.args.episode}"
+                    is AppOverlay.OfflinePlayer -> "offline_${overlay.entry.id}"
                     is AppOverlay.SectionList -> "section_${overlay.title}"
                     is AppOverlay.Person -> "person_${overlay.member.id}"
                     null -> "none"
@@ -408,11 +417,11 @@ private fun NetflikApp(
             },
             transitionSpec = {
                 when {
-                    targetState is AppOverlay.Player -> {
+                    targetState is AppOverlay.Player || targetState is AppOverlay.OfflinePlayer -> {
                         (scaleIn(initialScale = 0.94f, animationSpec = tween(300, easing = FastOutSlowInEasing)) +
                             fadeIn(tween(260))) togetherWith fadeOut(tween(200))
                     }
-                    initialState is AppOverlay.Player && targetState == null -> {
+                    (initialState is AppOverlay.Player || initialState is AppOverlay.OfflinePlayer) && targetState == null -> {
                         fadeIn(tween(220)) togetherWith
                             (scaleOut(targetScale = 0.94f, animationSpec = tween(240, easing = FastOutSlowInEasing)) +
                                 fadeOut(tween(200)))
@@ -443,6 +452,7 @@ private fun NetflikApp(
                         fallbackItem = overlay.item,
                         uiState = detailState,
                         isSaved = isSaved,
+                        downloads = downloads,
                         onBack = viewModel::popOverlay,
                         onRetry = viewModel::retryCurrentDetail,
                         onToggleSave = viewModel::toggleWatchlist,
@@ -456,6 +466,8 @@ private fun NetflikApp(
                                 totalEpisodesInSeason = totalEps,
                             )
                         },
+                        onPlayOffline = viewModel::openOfflinePlayer,
+                        onCancelDownload = viewModel::cancelDownload,
                         onRecommendationClick = viewModel::openDetail,
                         onCastClick = viewModel::openPerson,
                         onOpenTokenDialog = viewModel::openTokenDialog,
@@ -482,6 +494,12 @@ private fun NetflikApp(
                         onToggleSave = viewModel::toggleWatchlist,
                         onSourceChanged = viewModel::onPlayerSourceChanged,
                         onEpisodeChanged = viewModel::onPlayerEpisodeChanged,
+                    )
+                }
+                is AppOverlay.OfflinePlayer -> {
+                    OfflineVideoPlayerScreen(
+                        entry = overlay.entry,
+                        onBack = viewModel::popOverlay,
                     )
                 }
                 is AppOverlay.SectionList -> {
@@ -525,6 +543,7 @@ private fun NetflikApp(
         if (isTvMode) {
             TvModeScreen(
                 uiState = tvUiState,
+                isRefreshing = isRefreshingTv,
                 favoriteIds = tvFavorites,
                 autoSwitchStreams = tvAutoSwitch,
                 themeMode = themeMode,

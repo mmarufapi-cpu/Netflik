@@ -976,37 +976,6 @@ private fun NetflikHeroSection(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    // Quick 1-tap switch straight into Live TV Mode
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.Black.copy(alpha = 0.45f))
-                            .clickable(onClick = onOpenTvMode)
-                            .testTag("home_tv_switch_pill"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.LiveTv,
-                                contentDescription = "Switch to TV Mode",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.home_tv_switch_short),
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.4.sp,
-                                maxLines = 1,
-                            )
-                        }
-                    }
                     IconButton(
                         onClick = onSearchTap,
                         modifier = Modifier.testTag("home_search_button"),
@@ -1161,80 +1130,56 @@ private fun NetflikHeroSection(
                             .height(420.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        // Featured TV Mode entry right at top of the dropdown
+                        // Clean, minimal TV Mode switch row matching the rest of the sheet
                         item(key = "dropdown_tv_mode") {
-                            Surface(
-                                onClick = {
-                                    showMoreDropdown = false
-                                    onOpenTvMode()
-                                },
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        showMoreDropdown = false
+                                        onOpenTvMode()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 14.dp)
                                     .testTag("home_tv_mode_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primary),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.LiveTv,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        }
-                                        Column {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            ) {
-                                                Text(
-                                                    text = stringResource(R.string.tv_mode_label),
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.onBackground,
-                                                )
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(7.dp)
-                                                        .clip(CircleShape)
-                                                        .background(MaterialTheme.colorScheme.primary),
-                                                )
-                                            }
-                                            Text(
-                                                text = stringResource(R.string.home_tv_mode_subtitle),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
                                     Icon(
-                                        imageVector = Icons.Rounded.ChevronRight,
+                                        imageVector = Icons.Rounded.LiveTv,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(22.dp),
                                     )
+                                    Column {
+                                        Text(
+                                            text = stringResource(R.string.tv_mode_label),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.home_tv_mode_subtitle),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Spacer(modifier = Modifier.height(4.dp))
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                                modifier = Modifier.padding(vertical = 6.dp),
+                            )
                         }
 
                         items(HomeTab.entries, key = { "drop_${it.name}" }) { tab ->
@@ -1280,16 +1225,17 @@ private fun NetflikHeroSection(
         // Centered animated Hero title, meta label, and Watch Now pill
         val currentItem = activeHeroItem
         val heroLabel = remember(currentItem, activeTab) {
-            if (currentItem == null) "" else when (activeTab) {
-                HomeTab.ALL -> if (!currentItem.isMovie) {
-                    "SERIES • ★ ${currentItem.formattedRating}"
-                } else {
-                    "FILM • ★ ${currentItem.formattedRating}"
+            if (currentItem == null) "" else {
+                val rating = currentItem.formattedRating.takeIf { currentItem.voteAverage > 0.0 }?.let { "★ $it" }
+                val year = currentItem.year.takeIf { it.isNotBlank() }
+                val parts = buildList {
+                    if (activeTab != HomeTab.ALL && activeTab != HomeTab.MOVIE && activeTab != HomeTab.TV_SHOW) {
+                        add(activeTab.label.uppercase())
+                    }
+                    rating?.let(::add)
+                    year?.let(::add)
                 }
-                HomeTab.MOVIE -> "MOVIE • ★ ${currentItem.formattedRating}"
-                HomeTab.TV_SHOW -> "TV SHOW • ★ ${currentItem.formattedRating}"
-                HomeTab.KIDS -> "KIDS & FAMILY • ${if (currentItem.isMovie) "MOVIE" else "SERIES"}"
-                else -> "${activeTab.label.uppercase()} • ${if (currentItem.isMovie) "MOVIE" else "SERIES"} • ★ ${currentItem.formattedRating}"
+                parts.joinToString(" • ")
             }
         }
 
@@ -1455,18 +1401,11 @@ private fun HeroBannerImage(
         }
 
         if (!activeUrl.isNullOrBlank() && !allFailed) {
-            val targetSize = remember(isPortraitHero) {
-                if (isPortraitHero) Size(780, 1170) else Size(1280, 720)
-            }
             AsyncImage(
-                model = remember(activeUrl, targetSize) {
-                    ImageRequest.Builder(context)
-                        .data(activeUrl)
-                        .size(targetSize)
-                        .precision(Precision.INEXACT)
-                        .crossfade(180)
-                        .build()
-                },
+                model = ImageRequest.Builder(context)
+                    .data(activeUrl)
+                    .crossfade(true)
+                    .build(),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 alignment = heroAlignment,
@@ -1520,19 +1459,25 @@ private fun ExplorePosterCell(
                 .background(MaterialTheme.colorScheme.surfaceContainer),
         ) {
             val context = LocalContext.current
-            val cellUrl = item.posterUrl ?: item.backdropUrl
-            if (!cellUrl.isNullOrBlank()) {
+            val primaryUrl = item.posterUrl ?: item.backdropUrl
+            val fallbackUrl = item.backdropUrl?.takeIf { it != primaryUrl }
+            var activeUrl by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl) }
+            var loadFailed by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl.isNullOrBlank()) }
+            if (!activeUrl.isNullOrBlank() && !loadFailed) {
                 AsyncImage(
-                    model = remember(cellUrl) {
-                        ImageRequest.Builder(context)
-                            .data(cellUrl)
-                            .size(Size(300, 450))
-                            .precision(Precision.INEXACT)
-                            .crossfade(160)
-                            .build()
-                    },
+                    model = ImageRequest.Builder(context)
+                        .data(activeUrl)
+                        .crossfade(true)
+                        .build(),
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
+                    onError = {
+                        if (activeUrl != fallbackUrl && !fallbackUrl.isNullOrBlank()) {
+                            activeUrl = fallbackUrl
+                        } else {
+                            loadFailed = true
+                        }
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -1556,7 +1501,12 @@ private fun ExplorePosterCell(
                     .align(Alignment.TopStart)
                     .padding(6.dp),
             )
-            if (item.voteAverage > 0.0) {
+            val badgeLabel = when {
+                item.voteAverage > 0.0 -> "★ ${item.formattedRating}"
+                item.year.isNotEmpty() -> item.year
+                else -> null
+            }
+            if (badgeLabel != null) {
                 Surface(
                     shape = RoundedCornerShape(6.dp),
                     color = Color.Black.copy(alpha = 0.72f),
@@ -1565,7 +1515,7 @@ private fun ExplorePosterCell(
                         .padding(6.dp),
                 ) {
                     Text(
-                        text = "★ ${item.formattedRating}",
+                        text = badgeLabel,
                         color = Color.White,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,

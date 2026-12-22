@@ -1,7 +1,14 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -35,6 +42,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -44,18 +54,24 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,13 +88,17 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
-import coil.size.Precision
-import coil.size.Size
 import com.example.R
 import com.example.data.CastMember
 import com.example.data.EpisodeItem
 import com.example.data.MediaDetail
 import com.example.data.MediaItem
+import com.example.download.DownloadEntry
+import com.example.download.DownloadStatus
+import com.example.download.DownloadStreamResolver
+import com.example.download.MovieDownloadService
+import com.example.download.ResolvedDownloadStream
+import com.example.download.VideoQualityOption
 import com.example.ui.components.DetailSkeletonView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.NETFLIK_SHARE_URL
@@ -109,16 +129,20 @@ private val avatarPalette = listOf(
     Color(0xFF3E6B7A) to Color.White,
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DetailScreen(
     fallbackItem: MediaItem,
     uiState: DetailUiState,
     isSaved: Boolean,
+    downloads: List<DownloadEntry> = emptyList(),
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onToggleSave: (MediaItem) -> Unit,
     onSeasonSelected: (Int) -> Unit,
     onPlayClick: (MediaItem, Int, Int, String?, Int) -> Unit,
+    onPlayOffline: (DownloadEntry) -> Unit = {},
+    onCancelDownload: (String) -> Unit = {},
     onRecommendationClick: (MediaItem) -> Unit,
     onCastClick: (CastMember) -> Unit = {},
     onOpenTokenDialog: () -> Unit,
@@ -129,6 +153,124 @@ fun DetailScreen(
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
+    var isResolvingDownload by remember { mutableStateOf(false) }
+    var resolvingStatus by remember { mutableStateOf("") }
+    var pendingQualityStream by remember { mutableStateOf<ResolvedDownloadStream?>(null) }
+    var pendingDownloadTarget by remember { mutableStateOf<Triple<MediaItem, Int?, Int?>?>(null) }
+    var pendingDownloadImdb by remember { mutableStateOf<String?>(null) }
+    var pendingNotifyAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            Toast.makeText(
+                context,
+                context.getString(R.string.download_notification_permission_denied),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+        val next = pendingNotifyAction
+        pendingNotifyAction = null
+        next?.invoke()
+    }
+
+    fun launchWithNotificationPermission(block: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                block()
+            } else {
+                pendingNotifyAction = block
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else {
+            block()
+        }
+    }
+
+    fun startServiceDownload(
+        resolved: ResolvedDownloadStream,
+        targetItem: MediaItem,
+        season: Int?,
+        episode: Int?,
+        chosenVariant: VideoQualityOption?,
+    ) {
+        val displayName = if (!targetItem.isMovie && season != null && episode != null) {
+            "${targetItem.title} S${season}E${episode}"
+        } else {
+            targetItem.title
+        }
+        MovieDownloadService.start(
+            context = context,
+            m3u8Url = resolved.streamUrl,
+            name = displayName,
+            tmdbId = targetItem.id.toString(),
+            mediaType = targetItem.mediaType,
+            season = if (targetItem.isMovie) null else season,
+            episode = if (targetItem.isMovie) null else episode,
+            posterPath = targetItem.posterPath ?: targetItem.backdropPath,
+            preferredVariantUrl = chosenVariant?.url,
+            headers = resolved.headers,
+            subtitles = ArrayList(resolved.subtitles),
+        )
+        Toast.makeText(
+            context,
+            context.getString(R.string.download_started),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    fun triggerDownload(
+        targetItem: MediaItem,
+        imdbId: String?,
+        season: Int?,
+        episode: Int?,
+    ) {
+        if (isResolvingDownload) return
+        launchWithNotificationPermission {
+            isResolvingDownload = true
+            resolvingStatus = context.getString(R.string.download_preparing)
+            pendingDownloadTarget = Triple(targetItem, season, episode)
+            pendingDownloadImdb = imdbId
+            coroutineScope.launch {
+                val resolved = DownloadStreamResolver.resolve(
+                    context = context,
+                    tmdbId = targetItem.id,
+                    imdbId = imdbId,
+                    isMovie = targetItem.isMovie,
+                    season = season ?: 1,
+                    episode = episode ?: 1,
+                    onStatus = { status -> resolvingStatus = status },
+                )
+                isResolvingDownload = false
+                resolvingStatus = ""
+                if (resolved == null) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.download_no_stream),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                } else if (resolved.qualities.size >= 2) {
+                    // Only show quality selector when the real HLS master playlist has 2+ variants
+                    pendingQualityStream = resolved
+                } else {
+                    startServiceDownload(
+                        resolved = resolved,
+                        targetItem = targetItem,
+                        season = season,
+                        episode = episode,
+                        chosenVariant = resolved.qualities.firstOrNull(),
+                    )
+                }
+            }
+        }
+    }
 
     AnimatedContent(
         targetState = uiState,
@@ -176,7 +318,8 @@ fun DetailScreen(
             val shareAction: () -> Unit = {
                 runCatching {
                     val base = NETFLIK_SHARE_URL.trimEnd('/')
-                    val deepLinkUrl = "$base/watch?type=${item.mediaType}&id=${item.id}"
+                    val encodedTitle = android.net.Uri.encode(item.title)
+                    val deepLinkUrl = "$base/watch?type=${item.mediaType}&id=${item.id}&title=$encodedTitle"
                     val yearSuffix = if (item.year.isNotEmpty()) " (${item.year})" else ""
                     val shareText = "${item.title}$yearSuffix — Watch on Netflik\n$deepLinkUrl"
                     val intent = Intent(Intent.ACTION_SEND).apply {
@@ -388,6 +531,33 @@ fun DetailScreen(
                             }
                         }
 
+                        // Download button placed directly below the Play + My list row
+                        val targetSeason = if (item.isMovie) null else state.selectedSeason
+                        val targetEpisode = if (item.isMovie) null else (state.episodes.firstOrNull()?.episodeNumber ?: 1)
+                        val matchingDownload = remember(downloads, item.id, item.mediaType, targetSeason, targetEpisode) {
+                            downloads.firstOrNull { d ->
+                                d.tmdbId == item.id.toString() &&
+                                    d.mediaType == item.mediaType &&
+                                    d.season == targetSeason &&
+                                    d.episode == targetEpisode
+                            }
+                        }
+                        DetailDownloadControl(
+                            matchingDownload = matchingDownload,
+                            isResolving = isResolvingDownload,
+                            resolvingStatus = resolvingStatus,
+                            onDownloadClick = {
+                                triggerDownload(
+                                    targetItem = item,
+                                    imdbId = detail.imdbId,
+                                    season = targetSeason,
+                                    episode = targetEpisode,
+                                )
+                            },
+                            onCancelClick = { id -> onCancelDownload(id) },
+                            onPlayOfflineClick = { entry -> onPlayOffline(entry) },
+                        )
+
                         if (item.overview.isNotBlank()) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
@@ -485,17 +655,25 @@ fun DetailScreen(
                                                     .clickable { onRecommendationClick(rec) }
                                                     .testTag("rec_card_${rec.uniqueKey}"),
                                             ) {
-                                                AsyncImage(
-                                                    model = ImageRequest.Builder(context)
-                                                        .data(rec.backdropUrl ?: rec.posterUrl)
-                                                        .size(Size(320, 180))
-                                                        .precision(Precision.INEXACT)
-                                                        .crossfade(160)
-                                                        .build(),
-                                                    contentDescription = rec.title,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                )
+                                                val recPrimary = rec.backdropUrl ?: rec.posterUrl
+                                                val recFallback = rec.posterUrl?.takeIf { it != recPrimary }
+                                                var recUrl by remember(rec.uniqueKey, recPrimary) { mutableStateOf(recPrimary) }
+                                                if (!recUrl.isNullOrBlank()) {
+                                                    AsyncImage(
+                                                        model = ImageRequest.Builder(context)
+                                                            .data(recUrl)
+                                                            .crossfade(true)
+                                                            .build(),
+                                                        contentDescription = rec.title,
+                                                        contentScale = ContentScale.Crop,
+                                                        onError = {
+                                                            if (recUrl != recFallback && !recFallback.isNullOrBlank()) {
+                                                                recUrl = recFallback
+                                                            }
+                                                        },
+                                                        modifier = Modifier.fillMaxSize(),
+                                                    )
+                                                }
                                                 NetflikCornerBadge(
                                                     heightDp = 12,
                                                     modifier = Modifier
@@ -625,8 +803,16 @@ fun DetailScreen(
                         }
                     } else {
                         items(state.episodes, key = { "ep_${it.seasonNumber}_${it.episodeNumber}" }) { ep ->
+                            val epDownload = downloads.firstOrNull { d ->
+                                d.tmdbId == item.id.toString() &&
+                                    d.mediaType == item.mediaType &&
+                                    d.season == ep.seasonNumber &&
+                                    d.episode == ep.episodeNumber
+                            }
                             EpisodeRowItem(
                                 episode = ep,
+                                fallbackThumbUrl = item.backdropUrl ?: item.posterUrl,
+                                downloadEntry = epDownload,
                                 onClick = {
                                     onPlayClick(
                                         item,
@@ -636,6 +822,20 @@ fun DetailScreen(
                                         episodeCount,
                                     )
                                 },
+                                onDownloadClick = {
+                                    if (epDownload?.status == DownloadStatus.COMPLETED) {
+                                        onPlayOffline(epDownload)
+                                    } else if (epDownload?.status == DownloadStatus.DOWNLOADING) {
+                                        onCancelDownload(epDownload.id)
+                                    } else {
+                                        triggerDownload(
+                                            targetItem = item,
+                                            imdbId = detail.imdbId,
+                                            season = ep.seasonNumber,
+                                            episode = ep.episodeNumber,
+                                        )
+                                    }
+                                },
                             )
                         }
                     }
@@ -643,6 +843,256 @@ fun DetailScreen(
             }
         }
     }
+    }
+
+    // Quality picker sheet — ONLY shown when real HLS master playlist has >= 2 variants
+    val qualityStream = pendingQualityStream
+    val qualityTarget = pendingDownloadTarget
+    if (qualityStream != null && qualityTarget != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { pendingQualityStream = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.download_quality_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = "${stringResource(R.string.download_quality_subtitle)} (${qualityStream.sourceLabel})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                qualityStream.qualities.forEach { option ->
+                    Surface(
+                        onClick = {
+                            pendingQualityStream = null
+                            startServiceDownload(
+                                resolved = qualityStream,
+                                targetItem = qualityTarget.first,
+                                season = qualityTarget.second,
+                                episode = qualityTarget.third,
+                                chosenVariant = option,
+                            )
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quality_option_${option.label}"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column {
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                if (option.detail.isNotBlank()) {
+                                    Text(
+                                        text = option.detail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailDownloadControl(
+    matchingDownload: DownloadEntry?,
+    isResolving: Boolean,
+    resolvingStatus: String,
+    onDownloadClick: () -> Unit,
+    onCancelClick: (String) -> Unit,
+    onPlayOfflineClick: (DownloadEntry) -> Unit,
+) {
+    when {
+        isResolving -> {
+            OutlinedButton(
+                onClick = {},
+                enabled = false,
+                shape = RoundedCornerShape(25.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("detail_download_resolving"),
+            ) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = resolvingStatus.ifBlank { stringResource(R.string.download_preparing) },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+        matchingDownload?.status == DownloadStatus.DOWNLOADING -> {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("detail_download_progress_card"),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.action_downloading, matchingDownload.progress),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            val subText = listOfNotNull(
+                                matchingDownload.lastMessage.takeIf { it.isNotBlank() },
+                                matchingDownload.speed.takeIf { it.isNotBlank() },
+                            ).joinToString(" • ")
+                            if (subText.isNotEmpty()) {
+                                Text(
+                                    text = subText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { onCancelClick(matchingDownload.id) },
+                            modifier = Modifier.testTag("detail_download_cancel"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.action_cancel_download),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { (matchingDownload.progress / 100f).coerceIn(0f, 1f) },
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                    )
+                }
+            }
+        }
+        matchingDownload?.status == DownloadStatus.COMPLETED -> {
+            OutlinedButton(
+                onClick = { onPlayOfflineClick(matchingDownload) },
+                shape = RoundedCornerShape(25.dp),
+                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                    contentColor = MaterialTheme.colorScheme.primary,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("detail_download_play_offline"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (matchingDownload.size.isNotBlank()) {
+                        "${stringResource(R.string.action_downloaded_play)} (${matchingDownload.size})"
+                    } else {
+                        stringResource(R.string.action_downloaded_play)
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        else -> {
+            OutlinedButton(
+                onClick = onDownloadClick,
+                shape = RoundedCornerShape(25.dp),
+                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.45f),
+                    contentColor = MaterialTheme.colorScheme.onBackground,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("detail_download_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(19.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (matchingDownload?.status == DownloadStatus.ERROR) {
+                        stringResource(R.string.action_retry_download)
+                    } else {
+                        stringResource(R.string.action_download)
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
     }
 }
 
@@ -719,17 +1169,13 @@ private fun CastAvatarCard(
                 style = MaterialTheme.typography.headlineMedium,
                 color = fg,
             )
-            if (member.profileUrl != null) {
+            if (!member.profileUrl.isNullOrBlank()) {
                 val context = LocalContext.current
                 AsyncImage(
-                    model = remember(member.profileUrl) {
-                        ImageRequest.Builder(context)
-                            .data(member.profileUrl)
-                            .size(Size(200, 200))
-                            .precision(Precision.INEXACT)
-                            .crossfade(160)
-                            .build()
-                    },
+                    model = ImageRequest.Builder(context)
+                        .data(member.profileUrl)
+                        .crossfade(true)
+                        .build(),
                     contentDescription = member.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -762,8 +1208,21 @@ private fun CastAvatarCard(
 @Composable
 private fun EpisodeRowItem(
     episode: EpisodeItem,
+    fallbackThumbUrl: String? = null,
+    downloadEntry: DownloadEntry? = null,
     onClick: () -> Unit,
+    onDownloadClick: () -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val primaryThumb = episode.stillUrl ?: fallbackThumbUrl
+    val secondaryThumb = fallbackThumbUrl?.takeIf { it != primaryThumb }
+    var activeThumb by remember(episode.seasonNumber, episode.episodeNumber, primaryThumb, secondaryThumb) {
+        mutableStateOf(primaryThumb)
+    }
+    var thumbFailed by remember(episode.seasonNumber, episode.episodeNumber, primaryThumb, secondaryThumb) {
+        mutableStateOf(primaryThumb.isNullOrBlank())
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -776,7 +1235,7 @@ private fun EpisodeRowItem(
                 .fillMaxWidth()
                 .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 modifier = Modifier
@@ -786,11 +1245,21 @@ private fun EpisodeRowItem(
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center,
             ) {
-                if (episode.stillUrl != null) {
-                    SubcomposeAsyncImage(
-                        model = episode.stillUrl,
+                if (!activeThumb.isNullOrBlank() && !thumbFailed) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(activeThumb)
+                            .crossfade(true)
+                            .build(),
                         contentDescription = episode.name,
                         contentScale = ContentScale.Crop,
+                        onError = {
+                            if (activeThumb != secondaryThumb && !secondaryThumb.isNullOrBlank()) {
+                                activeThumb = secondaryThumb
+                            } else {
+                                thumbFailed = true
+                            }
+                        },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -816,13 +1285,57 @@ private fun EpisodeRowItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (episode.runtime != null) {
+                val epMeta = when {
+                    downloadEntry?.status == DownloadStatus.DOWNLOADING ->
+                        "Downloading ${downloadEntry.progress}%"
+                    downloadEntry?.status == DownloadStatus.COMPLETED ->
+                        "Downloaded • ${downloadEntry.size}"
+                    episode.runtime != null -> "${episode.runtime}m"
+                    else -> null
+                }
+                if (epMeta != null) {
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = "${episode.runtime}m",
+                        text = epMeta,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (downloadEntry?.status == DownloadStatus.COMPLETED) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
+                }
+            }
+
+            IconButton(
+                onClick = onDownloadClick,
+                modifier = Modifier.testTag("episode_download_${episode.seasonNumber}_${episode.episodeNumber}"),
+            ) {
+                when (downloadEntry?.status) {
+                    DownloadStatus.DOWNLOADING -> {
+                        CircularProgressIndicator(
+                            progress = { (downloadEntry.progress / 100f).coerceIn(0.08f, 1f) },
+                            strokeWidth = 2.5.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    DownloadStatus.COMPLETED -> {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = stringResource(R.string.action_downloaded_play),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    else -> {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = stringResource(R.string.action_download),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
                 }
             }
         }

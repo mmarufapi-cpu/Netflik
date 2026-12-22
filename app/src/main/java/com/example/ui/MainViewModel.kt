@@ -14,6 +14,9 @@ import com.example.data.SearchIntent
 import com.example.data.SeasonSummary
 import com.example.data.TmdbRepository
 import com.example.data.WatchHistoryEntry
+import com.example.download.DownloadEntry
+import com.example.download.HlsMovieDownloader
+import com.example.download.MovieDownloadService
 import com.example.tv.IptvRepository
 import com.example.tv.TvUiState
 import com.example.ui.screens.AUTO_SOURCE_ID
@@ -46,6 +49,7 @@ enum class MainTab {
 sealed interface AppOverlay {
     data class Detail(val item: MediaItem) : AppOverlay
     data class Player(val args: PlayerLaunchArgs) : AppOverlay
+    data class OfflinePlayer(val entry: DownloadEntry) : AppOverlay
     data class SectionList(val title: String, val items: List<MediaItem>) : AppOverlay
     data class Person(val member: CastMember) : AppOverlay
 }
@@ -61,6 +65,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val watchHistory: StateFlow<List<WatchHistoryEntry>> = prefsRepository.watchHistory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val downloads: StateFlow<List<DownloadEntry>> = HlsMovieDownloader.downloads
 
     val recentSearches: StateFlow<List<String>> = prefsRepository.recentSearches
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -172,6 +178,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _tvUiState = MutableStateFlow<TvUiState>(TvUiState.Loading)
     val tvUiState: StateFlow<TvUiState> = _tvUiState.asStateFlow()
 
+    private val _isRefreshingTv = MutableStateFlow(false)
+    val isRefreshingTv: StateFlow<Boolean> = _isRefreshingTv.asStateFlow()
+
     private val _homeDiscoverItems = MutableStateFlow<List<MediaItem>>(emptyList())
     val homeDiscoverItems: StateFlow<List<MediaItem>> = _homeDiscoverItems.asStateFlow()
 
@@ -201,6 +210,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var tvChannelsJob: Job? = null
 
     init {
+        HlsMovieDownloader.init(application.applicationContext)
         viewModelScope.launch {
             val savedToken = runCatching { prefsRepository.customTmdbToken.first() }.getOrDefault("")
             val savedMode = runCatching { prefsRepository.lastAppMode.first() }.getOrDefault("movie")
@@ -756,18 +766,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun loadTvChannels(forceRefresh: Boolean = false) {
         if (!forceRefresh && _tvUiState.value is TvUiState.Success) return
         if (!forceRefresh && tvChannelsJob?.isActive == true) return
+        if (forceRefresh && _isRefreshingTv.value) return
         tvChannelsJob?.cancel()
         tvChannelsJob = viewModelScope.launch {
-            _tvUiState.value = TvUiState.Loading
+            val hadChannels = _tvUiState.value is TvUiState.Success
+            if (hadChannels && forceRefresh) {
+                _isRefreshingTv.value = true
+            } else {
+                _tvUiState.value = TvUiState.Loading
+            }
+            val startedAt = System.currentTimeMillis()
             try {
                 val channels = iptvRepository.loadChannels(forceRefresh = forceRefresh)
                 _tvUiState.value = TvUiState.Success(channels)
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (e: Exception) {
-                _tvUiState.value = TvUiState.Error(
-                    e.localizedMessage ?: "Please check your internet connection and try again."
-                )
+                if (!hadChannels) {
+                    _tvUiState.value = TvUiState.Error(
+                        e.localizedMessage ?: "Please check your internet connection and try again."
+                    )
+                }
+            } finally {
+                if (hadChannels && forceRefresh) {
+                    val elapsed = System.currentTimeMillis() - startedAt
+                    if (elapsed < 450L) {
+                        delay(450L - elapsed)
+                    }
+                    _isRefreshingTv.value = false
+                }
             }
         }
     }
@@ -948,6 +975,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 imdbId = imdbId,
                 totalEpisodesInSeason = totalEpisodesInSeason.coerceAtLeast(episode),
                 initialSourceId = sourceId,
+                launchNonce = System.currentTimeMillis(),
             )
             _overlayStack.value = _overlayStack.value + AppOverlay.Player(args)
             prefsRepository.recordWatchHistory(item, season, episode, sourceId)
@@ -1075,6 +1103,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefsRepository.toggleWatchlist(item)
         }
+    }
+
+    fun openOfflinePlayer(entry: DownloadEntry) {
+        if (entry.filePath.isNullOrBlank()) return
+        val top = _overlayStack.value.lastOrNull()
+        if (top is AppOverlay.OfflinePlayer && top.entry.id == entry.id) return
+        _overlayStack.value = _overlayStack.value + AppOverlay.OfflinePlayer(entry)
+    }
+
+    fun cancelDownload(downloadId: String) {
+        MovieDownloadService.cancel(getApplication(), downloadId)
+    }
+
+    fun deleteDownload(downloadId: String) {
+        HlsMovieDownloader.cancelAndDelete(downloadId)
     }
 
     fun popOverlay() {

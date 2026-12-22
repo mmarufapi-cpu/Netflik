@@ -81,8 +81,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import coil.size.Precision
-import coil.size.Size
 import com.example.R
 import com.example.data.MediaItem
 import com.example.data.WatchHistoryEntry
@@ -239,19 +237,25 @@ fun MediaPosterCard(
             .testTag("media_card_${item.mediaType}_${item.id}"),
     ) {
         val context = LocalContext.current
-        val posterUrl = item.posterUrl
-        if (!posterUrl.isNullOrBlank()) {
+        val primaryUrl = item.posterUrl ?: item.backdropUrl
+        val fallbackUrl = item.backdropUrl?.takeIf { it != primaryUrl }
+        var activeUrl by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl) }
+        var loadFailed by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl.isNullOrBlank()) }
+        if (!activeUrl.isNullOrBlank() && !loadFailed) {
             AsyncImage(
-                model = remember(posterUrl) {
-                    ImageRequest.Builder(context)
-                        .data(posterUrl)
-                        .size(Size(300, 450))
-                        .precision(Precision.INEXACT)
-                        .crossfade(160)
-                        .build()
-                },
+                model = ImageRequest.Builder(context)
+                    .data(activeUrl)
+                    .crossfade(true)
+                    .build(),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
+                onError = {
+                    if (activeUrl != fallbackUrl && !fallbackUrl.isNullOrBlank()) {
+                        activeUrl = fallbackUrl
+                    } else {
+                        loadFailed = true
+                    }
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -345,26 +349,33 @@ fun MediaGridCard(
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         ) {
             val context = LocalContext.current
-            val posterUrl = item.posterUrl
-            if (!posterUrl.isNullOrBlank()) {
+            val primaryUrl = item.posterUrl ?: item.backdropUrl
+            val fallbackUrl = item.backdropUrl?.takeIf { it != primaryUrl }
+            var activeUrl by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl) }
+            var loadFailed by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl.isNullOrBlank()) }
+            if (!activeUrl.isNullOrBlank() && !loadFailed) {
                 AsyncImage(
-                    model = remember(posterUrl) {
-                        ImageRequest.Builder(context)
-                            .data(posterUrl)
-                            .size(Size(320, 480))
-                            .precision(Precision.INEXACT)
-                            .crossfade(160)
-                            .build()
-                    },
+                    model = ImageRequest.Builder(context)
+                        .data(activeUrl)
+                        .crossfade(true)
+                        .build(),
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
+                    onError = {
+                        if (activeUrl != fallbackUrl && !fallbackUrl.isNullOrBlank()) {
+                            activeUrl = fallbackUrl
+                        } else {
+                            loadFailed = true
+                        }
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .padding(8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -412,15 +423,17 @@ fun MediaGridCard(
         )
         if (showMetaLine) {
             val meta = listOfNotNull(
-                if (item.isMovie) "Movie" else "Series",
+                item.formattedRating.takeIf { item.voteAverage > 0.0 }?.let { "★ $it" },
                 item.year.takeIf { it.isNotEmpty() },
             ).joinToString(" · ")
-            Text(
-                text = meta,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
+            if (meta.isNotEmpty()) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -462,19 +475,25 @@ fun ContinueWatchingCard(
                 .aspectRatio(16f / 9f),
         ) {
             val context = LocalContext.current
-            val imgUrl = item.backdropUrl ?: item.posterUrl
-            if (!imgUrl.isNullOrBlank()) {
+            val primaryUrl = item.backdropUrl ?: item.posterUrl
+            val fallbackUrl = item.posterUrl?.takeIf { it != primaryUrl }
+            var activeUrl by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl) }
+            var loadFailed by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl.isNullOrBlank()) }
+            if (!activeUrl.isNullOrBlank() && !loadFailed) {
                 AsyncImage(
-                    model = remember(imgUrl) {
-                        ImageRequest.Builder(context)
-                            .data(imgUrl)
-                            .size(Size(480, 270))
-                            .precision(Precision.INEXACT)
-                            .crossfade(160)
-                            .build()
-                    },
+                    model = ImageRequest.Builder(context)
+                        .data(activeUrl)
+                        .crossfade(true)
+                        .build(),
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
+                    onError = {
+                        if (activeUrl != fallbackUrl && !fallbackUrl.isNullOrBlank()) {
+                            activeUrl = fallbackUrl
+                        } else {
+                            loadFailed = true
+                        }
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {

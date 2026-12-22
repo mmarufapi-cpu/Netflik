@@ -19,10 +19,15 @@ data class SearchIntent(
     val languageCode: String?,
     val languageLabel: String?,
     val year: Int?,
+    val originCountryCode: String? = null,
+    val originCountryLabel: String? = null,
+    val yearStart: Int? = null,
+    val yearEnd: Int? = null,
 ) {
     val hasDiscoveryFilters: Boolean
         get() = movieGenreIds.isNotEmpty() || tvGenreIds.isNotEmpty() ||
-            languageCode != null || year != null
+            languageCode != null || originCountryCode != null ||
+            year != null || (yearStart != null && yearEnd != null)
 
     val isPureDiscoveryQuery: Boolean
         get() = hasDiscoveryFilters && (cleanedQuery.isBlank() || mediaTypeFilter != null && cleanedQuery.length <= 2)
@@ -30,9 +35,13 @@ data class SearchIntent(
     val summaryLabel: String?
         get() {
             val parts = buildList {
-                languageLabel?.let(::add)
+                originCountryLabel?.let(::add)
+                languageLabel?.takeIf { !it.equals(originCountryLabel, ignoreCase = true) }?.let(::add)
                 genreLabels.take(2).forEach(::add)
-                year?.toString()?.let(::add)
+                when {
+                    year != null -> add(year.toString())
+                    yearStart != null -> add("${yearStart}s")
+                }
                 when (mediaTypeFilter) {
                     "movie" -> add("Movies")
                     "tv" -> add("Series")
@@ -100,6 +109,155 @@ object SearchFuzzyMatcher {
         "indonesian" to ("id" to "Indonesian"),
         "persian" to ("fa" to "Persian"),
         "iranian" to ("fa" to "Persian"),
+        "punjabi" to ("pa" to "Punjabi"),
+        "marathi" to ("mr" to "Marathi"),
+        "gujarati" to ("gu" to "Gujarati"),
+        "vietnamese" to ("vi" to "Vietnamese"),
+        "filipino" to ("tl" to "Filipino"),
+        "tagalog" to ("tl" to "Filipino"),
+        "malay" to ("ms" to "Malay"),
+        "swedish" to ("sv" to "Swedish"),
+        "norwegian" to ("no" to "Norwegian"),
+        "danish" to ("da" to "Danish"),
+        "dutch" to ("nl" to "Dutch"),
+        "polish" to ("pl" to "Polish"),
+        "greek" to ("el" to "Greek"),
+        "hebrew" to ("he" to "Hebrew"),
+    )
+
+    // Country / origin / region / industry aliases mapped to ISO 3166-1 alpha-2 codes (TMDB with_origin_country)
+    private val countryAliases: Map<String, Pair<String, String>> = mapOf(
+        "india" to ("IN" to "India"),
+        "indian" to ("IN" to "India"),
+        "bollywood" to ("IN" to "India"),
+        "southindian" to ("IN" to "South India"),
+        "kollywood" to ("IN" to "India"),
+        "mollywood" to ("IN" to "India"),
+        "sandalwood" to ("IN" to "India"),
+        "mumbai" to ("IN" to "India"),
+        "delhi" to ("IN" to "India"),
+        "kolkata" to ("IN" to "India"),
+        "kerala" to ("IN" to "India"),
+        "punjab" to ("IN" to "India"),
+        "chennai" to ("IN" to "India"),
+        "hyderabad" to ("IN" to "India"),
+        "bangladesh" to ("BD" to "Bangladesh"),
+        "bangladeshi" to ("BD" to "Bangladesh"),
+        "dhallywood" to ("BD" to "Bangladesh"),
+        "dhaka" to ("BD" to "Bangladesh"),
+        "bd" to ("BD" to "Bangladesh"),
+        "korea" to ("KR" to "South Korea"),
+        "korean" to ("KR" to "South Korea"),
+        "southkorea" to ("KR" to "South Korea"),
+        "kdrama" to ("KR" to "South Korea"),
+        "seoul" to ("KR" to "South Korea"),
+        "busan" to ("KR" to "South Korea"),
+        "japan" to ("JP" to "Japan"),
+        "japanese" to ("JP" to "Japan"),
+        "jdrama" to ("JP" to "Japan"),
+        "tokyo" to ("JP" to "Japan"),
+        "osaka" to ("JP" to "Japan"),
+        "china" to ("CN" to "China"),
+        "chinese" to ("CN" to "China"),
+        "cdrama" to ("CN" to "China"),
+        "beijing" to ("CN" to "China"),
+        "shanghai" to ("CN" to "China"),
+        "hongkong" to ("HK" to "Hong Kong"),
+        "taiwan" to ("TW" to "Taiwan"),
+        "taiwanese" to ("TW" to "Taiwan"),
+        "thailand" to ("TH" to "Thailand"),
+        "thai" to ("TH" to "Thailand"),
+        "bangkok" to ("TH" to "Thailand"),
+        "indonesia" to ("ID" to "Indonesia"),
+        "indonesian" to ("ID" to "Indonesia"),
+        "jakarta" to ("ID" to "Indonesia"),
+        "philippines" to ("PH" to "Philippines"),
+        "filipino" to ("PH" to "Philippines"),
+        "pinoy" to ("PH" to "Philippines"),
+        "malaysia" to ("MY" to "Malaysia"),
+        "malaysian" to ("MY" to "Malaysia"),
+        "vietnam" to ("VN" to "Vietnam"),
+        "vietnamese" to ("VN" to "Vietnam"),
+        "pakistan" to ("PK" to "Pakistan"),
+        "pakistani" to ("PK" to "Pakistan"),
+        "lollywood" to ("PK" to "Pakistan"),
+        "karachi" to ("PK" to "Pakistan"),
+        "lahore" to ("PK" to "Pakistan"),
+        "srilanka" to ("LK" to "Sri Lanka"),
+        "nepal" to ("NP" to "Nepal"),
+        "nepali" to ("NP" to "Nepal"),
+        "iran" to ("IR" to "Iran"),
+        "iranian" to ("IR" to "Iran"),
+        "turkey" to ("TR" to "Turkey"),
+        "turkish" to ("TR" to "Turkey"),
+        "istanbul" to ("TR" to "Turkey"),
+        "egypt" to ("EG" to "Egypt"),
+        "egyptian" to ("EG" to "Egypt"),
+        "cairo" to ("EG" to "Egypt"),
+        "dubai" to ("AE" to "UAE"),
+        "uae" to ("AE" to "UAE"),
+        "saudi" to ("SA" to "Saudi Arabia"),
+        "usa" to ("US" to "USA"),
+        "us" to ("US" to "USA"),
+        "america" to ("US" to "USA"),
+        "american" to ("US" to "USA"),
+        "hollywood" to ("US" to "USA"),
+        "newyork" to ("US" to "USA"),
+        "california" to ("US" to "USA"),
+        "texas" to ("US" to "USA"),
+        "miami" to ("US" to "USA"),
+        "chicago" to ("US" to "USA"),
+        "uk" to ("GB" to "UK"),
+        "britain" to ("GB" to "UK"),
+        "british" to ("GB" to "UK"),
+        "england" to ("GB" to "UK"),
+        "english" to ("GB" to "UK"),
+        "london" to ("GB" to "UK"),
+        "scotland" to ("GB" to "UK"),
+        "ireland" to ("IE" to "Ireland"),
+        "irish" to ("IE" to "Ireland"),
+        "canada" to ("CA" to "Canada"),
+        "canadian" to ("CA" to "Canada"),
+        "toronto" to ("CA" to "Canada"),
+        "australia" to ("AU" to "Australia"),
+        "australian" to ("AU" to "Australia"),
+        "sydney" to ("AU" to "Australia"),
+        "newzealand" to ("NZ" to "New Zealand"),
+        "france" to ("FR" to "France"),
+        "french" to ("FR" to "France"),
+        "paris" to ("FR" to "France"),
+        "spain" to ("ES" to "Spain"),
+        "spanish" to ("ES" to "Spain"),
+        "madrid" to ("ES" to "Spain"),
+        "mexico" to ("MX" to "Mexico"),
+        "mexican" to ("MX" to "Mexico"),
+        "brazil" to ("BR" to "Brazil"),
+        "brazilian" to ("BR" to "Brazil"),
+        "argentina" to ("AR" to "Argentina"),
+        "colombia" to ("CO" to "Colombia"),
+        "colombian" to ("CO" to "Colombia"),
+        "germany" to ("DE" to "Germany"),
+        "german" to ("DE" to "Germany"),
+        "berlin" to ("DE" to "Germany"),
+        "italy" to ("IT" to "Italy"),
+        "italian" to ("IT" to "Italy"),
+        "rome" to ("IT" to "Italy"),
+        "russia" to ("RU" to "Russia"),
+        "russian" to ("RU" to "Russia"),
+        "moscow" to ("RU" to "Russia"),
+        "poland" to ("PL" to "Poland"),
+        "polish" to ("PL" to "Poland"),
+        "sweden" to ("SE" to "Sweden"),
+        "swedish" to ("SE" to "Sweden"),
+        "norway" to ("NO" to "Norway"),
+        "norwegian" to ("NO" to "Norway"),
+        "denmark" to ("DK" to "Denmark"),
+        "danish" to ("DK" to "Denmark"),
+        "netherlands" to ("NL" to "Netherlands"),
+        "dutch" to ("NL" to "Netherlands"),
+        "nigeria" to ("NG" to "Nigeria"),
+        "nollywood" to ("NG" to "Nigeria"),
+        "southafrica" to ("ZA" to "South Africa"),
     )
 
     private val genreAliases: Map<String, GenreAlias> = mapOf(
@@ -146,6 +304,16 @@ object SearchFuzzyMatcher {
         "music" to GenreAlias("Music", listOf(10402), listOf(10402)),
         "musical" to GenreAlias("Music", listOf(10402), listOf(10402)),
         "biopic" to GenreAlias("Drama", listOf(18, 36), listOf(18)),
+        "superhero" to GenreAlias("Action", listOf(28, 878), listOf(10759, 10765)),
+        "spy" to GenreAlias("Thriller", listOf(28, 53), listOf(10759, 9648)),
+        "heist" to GenreAlias("Crime", listOf(80, 53), listOf(80)),
+        "survival" to GenreAlias("Thriller", listOf(12, 53), listOf(10759)),
+        "disaster" to GenreAlias("Action", listOf(28, 12), listOf(10759)),
+        "vampire" to GenreAlias("Horror", listOf(27, 14), listOf(10765, 9648)),
+        "psychological" to GenreAlias("Thriller", listOf(53, 9648), listOf(9648)),
+        "dark" to GenreAlias("Thriller", listOf(53, 80), listOf(80, 9648)),
+        "reality" to GenreAlias("Reality", listOf(99), listOf(10764)),
+        "talk" to GenreAlias("Talk", listOf(99), listOf(10767)),
     )
 
     private val compoundSuffixes = listOf(
@@ -312,7 +480,18 @@ object SearchFuzzyMatcher {
             .replace("k-drama", "kdrama")
             .replace("k drama", "kdrama")
             .replace("c-drama", "cdrama")
+            .replace("j-drama", "jdrama")
             .replace("web series", "webseries")
+            .replace("south indian", "southindian")
+            .replace("south korea", "southkorea")
+            .replace("south africa", "southafrica")
+            .replace("new york", "newyork")
+            .replace("new zealand", "newzealand")
+            .replace("hong kong", "hongkong")
+            .replace("sri lanka", "srilanka")
+            .replace("saudi arabia", "saudi")
+            .replace("united states", "usa")
+            .replace("united kingdom", "uk")
             .replace(Regex("[^a-z0-9\\s]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
@@ -345,7 +524,11 @@ object SearchFuzzyMatcher {
         var hasTv = false
         var languageCode: String? = null
         var languageLabel: String? = null
+        var originCountryCode: String? = null
+        var originCountryLabel: String? = null
         var year: Int? = null
+        var yearStart: Int? = null
+        var yearEnd: Int? = null
         val movieGenres = LinkedHashSet<Int>()
         val tvGenres = LinkedHashSet<Int>()
         val genreLabels = LinkedHashSet<String>()
@@ -357,6 +540,19 @@ object SearchFuzzyMatcher {
             if (tok.matches(Regex("^(19[5-9]\\d|20[0-3]\\d)$"))) {
                 year = tok.toIntOrNull()
                 consumed = true
+            } else if (tok.matches(Regex("^(\\d0s|19[5-9]0s|20[0-2]0s)$"))) {
+                val baseDecade = when {
+                    tok.length == 3 -> {
+                        val d = tok.take(2).toIntOrNull() ?: 0
+                        if (d >= 50) 1900 + d else 2000 + d
+                    }
+                    else -> tok.take(4).toIntOrNull()
+                }
+                if (baseDecade != null) {
+                    yearStart = baseDecade
+                    yearEnd = baseDecade + 9
+                    consumed = true
+                }
             }
 
             if (tok in movieTypeWords) {
@@ -372,6 +568,25 @@ object SearchFuzzyMatcher {
                 } else if (fuzzyMatchKey<Unit>(tok, tvTypeWords, 0.80) != null) {
                     hasTv = true
                     consumed = true
+                }
+            }
+
+            val exactCountry = countryAliases[tok]
+            if (exactCountry != null) {
+                if (originCountryCode == null) {
+                    originCountryCode = exactCountry.first
+                    originCountryLabel = exactCountry.second
+                }
+                consumed = true
+            } else if (!consumed && tok.length >= 5) {
+                fuzzyMatchKey<Unit>(tok, countryAliases.keys, 0.82)?.let { matchedKey ->
+                    countryAliases[matchedKey]?.let { (code, label) ->
+                        if (originCountryCode == null) {
+                            originCountryCode = code
+                            originCountryLabel = label
+                        }
+                        consumed = true
+                    }
                 }
             }
 
@@ -438,6 +653,10 @@ object SearchFuzzyMatcher {
             languageCode = languageCode,
             languageLabel = languageLabel,
             year = year,
+            originCountryCode = originCountryCode,
+            originCountryLabel = originCountryLabel,
+            yearStart = yearStart,
+            yearEnd = yearEnd,
         )
     }
 
@@ -579,6 +798,11 @@ object SearchFuzzyMatcher {
         }
         if (intent.year != null && item.year == intent.year.toString()) {
             metaBonus += 0.24
+        } else if (intent.yearStart != null && intent.yearEnd != null) {
+            val itemYear = item.year.toIntOrNull()
+            if (itemYear != null && itemYear in intent.yearStart..intent.yearEnd) {
+                metaBonus += 0.22
+            }
         }
         val wantedGenres = if (item.isMovie) intent.movieGenreIds else intent.tvGenreIds
         if (wantedGenres.isNotEmpty() && item.genreIds.any { it in wantedGenres }) {
@@ -588,7 +812,7 @@ object SearchFuzzyMatcher {
             metaBonus += 0.38
         }
         if (isFromDiscovery && intent.hasDiscoveryFilters) {
-            metaBonus += 0.25
+            metaBonus += 0.28
         }
 
         // Popularity & rating authority tie-breaker (like major streaming apps)
