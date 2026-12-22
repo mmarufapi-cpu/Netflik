@@ -71,6 +71,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val recentSearches: StateFlow<List<String>> = prefsRepository.recentSearches
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val tvRecentSearches: StateFlow<List<String>> = prefsRepository.tvRecentSearches
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     val preferredSourceId: StateFlow<String> = prefsRepository.preferredSourceId
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AUTO_SOURCE_ID)
 
@@ -151,6 +154,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _moodBackdrops = MutableStateFlow<Map<String, String>>(emptyMap())
     val moodBackdrops: StateFlow<Map<String, String>> = _moodBackdrops.asStateFlow()
 
+    private val _trendingSearchItems = MutableStateFlow<List<MediaItem>>(emptyList())
+    val trendingSearchItems: StateFlow<List<MediaItem>> = _trendingSearchItems.asStateFlow()
+
+    private val _searchSuggestions = MutableStateFlow<List<MediaItem>>(emptyList())
+    val searchSuggestions: StateFlow<List<MediaItem>> = _searchSuggestions.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
@@ -201,6 +210,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var homeTabJob: Job? = null
     private var loadMoreHomeJob: Job? = null
     private var searchJob: Job? = null
+    private var searchSuggestionsJob: Job? = null
+    private var trendingSearchJob: Job? = null
     private var loadMoreSearchJob: Job? = null
     private var searchPaginationContext: TmdbRepository.SearchPaginationContext? = null
     private var detailJob: Job? = null
@@ -321,7 +332,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val res = tmdbRepository.loadHomeFeed(seed, refreshSeed = homeRefreshSeed)
             _homeState.value = when (res) {
                 is ApiResult.Success -> {
-                    loadMoodBackdropsIfNeeded(res.data.trendingMovies + res.data.topRated + res.data.trendingTv)
+                    loadTrendingSearchItems(forceRefresh = false)
+                    loadMoodBackdropsIfNeeded(forceRefresh = false)
                     HomeUiState.Success(res.data)
                 }
                 ApiResult.MissingToken -> HomeUiState.MissingToken
@@ -356,7 +368,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             when (val res = homeDeferred.await()) {
                 is ApiResult.Success -> {
-                    loadMoodBackdropsIfNeeded(res.data.trendingMovies + res.data.topRated + res.data.trendingTv)
+                    loadTrendingSearchItems(forceRefresh = true)
+                    loadMoodBackdropsIfNeeded(forceRefresh = true)
                     _homeState.value = HomeUiState.Success(res.data)
                 }
                 ApiResult.MissingToken -> _homeState.value = HomeUiState.MissingToken
@@ -393,38 +406,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var moodBackdropsJob: Job? = null
 
-    private fun loadMoodBackdropsIfNeeded(fallbackPool: List<MediaItem>) {
-        if (_moodBackdrops.value.size >= netflikMoods.size || moodBackdropsJob?.isActive == true) return
-        // Seed immediately from home feed so cards never look blank
-        val poolWithImages = fallbackPool.filter { !it.backdropUrl.isNullOrBlank() || !it.posterUrl.isNullOrBlank() }
-        if (_moodBackdrops.value.isEmpty() && poolWithImages.isNotEmpty()) {
-            val seeded = LinkedHashMap<String, String>()
-            netflikMoods.forEachIndexed { idx, mood ->
-                val url = poolWithImages[idx % poolWithImages.size].let { it.backdropUrl ?: it.posterUrl }
-                if (!url.isNullOrBlank()) seeded[mood.name] = url
+    private fun loadTrendingSearchItems(forceRefresh: Boolean) {
+        if (!forceRefresh && _trendingSearchItems.value.isNotEmpty()) return
+        if (trendingSearchJob?.isActive == true && !forceRefresh) return
+        trendingSearchJob?.cancel()
+        trendingSearchJob = viewModelScope.launch {
+            val dayPage = 1 + (kotlin.math.abs(homeRefreshSeed) % 2)
+            when (val res = tmdbRepository.getTrendingToday(page = if (forceRefresh) dayPage else 1)) {
+                is ApiResult.Success -> {
+                    if (res.data.isNotEmpty()) {
+                        val valid = res.data.filter { !it.backdropUrl.isNullOrBlank() || !it.posterUrl.isNullOrBlank() }
+                        _trendingSearchItems.value = valid.ifEmpty { res.data }.take(12)
+                    }
+                }
+                else -> Unit
             }
-            _moodBackdrops.value = seeded
         }
-        // Upgrade each mood card with a real matching TMDB movie backdrop in parallel
+    }
+
+    fun refreshSearchDiscovery() {
+        homeRefreshSeed += Random.nextInt(1, 997)
+        loadTrendingSearchItems(forceRefresh = true)
+        loadMoodBackdropsIfNeeded(forceRefresh = true)
+    }
+
+    private fun loadMoodBackdropsIfNeeded(forceRefresh: Boolean) {
+        if (!forceRefresh && _moodBackdrops.value.size >= netflikMoods.size) return
+        if (!forceRefresh && moodBackdropsJob?.isActive == true) return
+        moodBackdropsJob?.cancel()
+        // Fetch strictly real TMDB artwork for each exact mood genre (never wrong random home movies)
         moodBackdropsJob = viewModelScope.launch {
-            val updated = LinkedHashMap<String, String>(_moodBackdrops.value)
+            val updated = LinkedHashMap<String, String>()
             val usedUrls = mutableSetOf<String>()
+            val rotationBase = kotlin.math.abs(
+                homeRefreshSeed + (System.currentTimeMillis() / (1000L * 60L * 60L * 6L)).toInt()
+            )
             val jobs = netflikMoods.map { mood ->
                 mood to async { tmdbRepository.discoverByGenre(mood.movieGenreId, mood.tvGenreId) }
             }
-            jobs.forEach { (mood, deferred) ->
+            jobs.forEachIndexed { idx, (mood, deferred) ->
                 val items = (deferred.await() as? ApiResult.Success)?.data.orEmpty()
-                val chosen = items.firstOrNull { item ->
+                val candidates = items.filter { !it.backdropUrl.isNullOrBlank() || !it.posterUrl.isNullOrBlank() }
+                val rotated = if (candidates.isNotEmpty()) {
+                    val start = (rotationBase + idx * 3) % candidates.size
+                    candidates.drop(start) + candidates.take(start)
+                } else {
+                    emptyList()
+                }
+                val chosen = rotated.firstOrNull { item ->
                     val url = item.backdropUrl ?: item.posterUrl
                     !url.isNullOrBlank() && url !in usedUrls
-                } ?: items.firstOrNull { !it.backdropUrl.isNullOrBlank() || !it.posterUrl.isNullOrBlank() }
+                } ?: rotated.firstOrNull()
                 val finalUrl = chosen?.backdropUrl ?: chosen?.posterUrl
                 if (!finalUrl.isNullOrBlank()) {
                     updated[mood.name] = finalUrl
                     usedUrls.add(finalUrl)
                 }
             }
-            _moodBackdrops.value = updated
+            if (updated.isNotEmpty()) {
+                _moodBackdrops.value = updated
+            }
         }
     }
 
@@ -531,29 +572,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onSearchQueryChange(newQuery: String) {
         _searchQuery.value = newQuery
         searchJob?.cancel()
+        searchSuggestionsJob?.cancel()
         loadMoreSearchJob?.cancel()
         searchPaginationContext = null
-        if (newQuery.trim().isEmpty()) {
+        val trimmed = newQuery.trim()
+        if (trimmed.isEmpty()) {
+            _searchSuggestions.value = emptyList()
             _searchState.value = SearchUiState.Idle
             return
         }
+        // Fast live title suggestions while typing
+        if (trimmed.length >= 2) {
+            searchSuggestionsJob = viewModelScope.launch {
+                delay(180)
+                when (val res = tmdbRepository.getSearchSuggestions(trimmed, limit = 6)) {
+                    is ApiResult.Success -> {
+                        if (_searchQuery.value.trim().equals(trimmed, ignoreCase = true)) {
+                            _searchSuggestions.value = res.data
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        } else {
+            _searchSuggestions.value = emptyList()
+        }
         searchJob = viewModelScope.launch {
-            delay(380)
+            delay(460)
             executeSearch(newQuery, saveHistory = false)
         }
     }
 
     fun submitSearch(query: String) {
         searchJob?.cancel()
+        searchSuggestionsJob?.cancel()
         loadMoreSearchJob?.cancel()
         searchPaginationContext = null
+        _searchSuggestions.value = emptyList()
+        _searchQuery.value = query
         if (query.trim().isEmpty()) {
             _searchState.value = SearchUiState.Idle
             return
         }
+        viewModelScope.launch { prefsRepository.addRecentSearch(query) }
         searchJob = viewModelScope.launch {
             executeSearch(query, saveHistory = true)
         }
+    }
+
+    fun recordMovieSearchHistory(query: String) {
+        viewModelScope.launch { prefsRepository.addRecentSearch(query) }
+    }
+
+    fun removeRecentSearch(query: String) {
+        viewModelScope.launch { prefsRepository.removeRecentSearch(query) }
+    }
+
+    fun addTvRecentSearch(query: String) {
+        viewModelScope.launch { prefsRepository.addTvRecentSearch(query) }
+    }
+
+    fun removeTvRecentSearch(query: String) {
+        viewModelScope.launch { prefsRepository.removeTvRecentSearch(query) }
+    }
+
+    fun clearTvRecentSearches() {
+        viewModelScope.launch { prefsRepository.clearTvRecentSearches() }
     }
 
     private suspend fun executeSearch(query: String, saveHistory: Boolean) {

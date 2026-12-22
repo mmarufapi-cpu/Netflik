@@ -41,7 +41,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -634,64 +633,51 @@ fun HomeScreen(
                         }
                     }
 
-                    // Rubber-band floating refresh pill indicator
-                    val indicatorProgress = (pullOffset.value / triggerPx).coerceIn(0f, 1.3f)
-                    if (pullOffset.value > 2f || isRefreshing) {
-                        val ready = pullOffset.value >= triggerPx
-                        val statusLabel = when {
-                            isRefreshing -> stringResource(R.string.home_refreshing)
-                            ready -> stringResource(R.string.home_release_refresh)
-                            else -> stringResource(R.string.home_pull_refresh)
-                        }
+                    // Clean, native Material 3 circular pull-to-refresh disc (no cluttered text pill)
+                    val indicatorProgress = (pullOffset.value / triggerPx).coerceIn(0f, 1.25f)
+                    if (pullOffset.value > 4f || isRefreshing) {
+                        val clamped = indicatorProgress.coerceIn(0f, 1f)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .statusBarsPadding()
-                                .padding(top = 6.dp)
+                                .padding(top = 8.dp)
                                 .graphicsLayer {
-                                    alpha = indicatorProgress.coerceIn(0f, 1f)
-                                    translationY = (pullOffset.value * 0.42f - 18f).coerceAtLeast(-20f)
-                                    val s = 0.85f + 0.15f * indicatorProgress.coerceIn(0f, 1f)
+                                    alpha = if (isRefreshing) 1f else clamped
+                                    translationY = (pullOffset.value * 0.65f - 28f).coerceAtLeast(-28f)
+                                    val s = if (isRefreshing) 1f else (0.72f + 0.28f * clamped)
                                     scaleX = s
                                     scaleY = s
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(24.dp),
-                                color = Color(0xE6141418),
-                                tonalElevation = 6.dp,
-                                shadowElevation = 8.dp,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                tonalElevation = 4.dp,
+                                shadowElevation = 6.dp,
+                                modifier = Modifier.size(40.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
+                                Box(contentAlignment = Alignment.Center) {
                                     if (isRefreshing) {
                                         CircularProgressIndicator(
                                             color = MaterialTheme.colorScheme.primary,
-                                            strokeWidth = 2.2.dp,
-                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.6.dp,
+                                            modifier = Modifier.size(20.dp),
                                         )
                                     } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ArrowDownward,
-                                            contentDescription = null,
-                                            tint = if (ready) MaterialTheme.colorScheme.primary else Color.White,
+                                        CircularProgressIndicator(
+                                            progress = { clamped * 0.85f },
+                                            color = MaterialTheme.colorScheme.primary,
+                                            trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                                            strokeWidth = 2.6.dp,
                                             modifier = Modifier
-                                                .size(16.dp)
+                                                .size(20.dp)
                                                 .graphicsLayer {
-                                                    rotationZ = (indicatorProgress.coerceIn(0f, 1f)) * 180f
+                                                    rotationZ = clamped * 270f
                                                 },
                                         )
                                     }
-                                    Text(
-                                        text = statusLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
                                 }
                             }
                         }

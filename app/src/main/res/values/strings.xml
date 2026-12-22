@@ -33,7 +33,9 @@
     <string name="action_exit_fullscreen">Exit fullscreen</string>
     <string name="search_placeholder">Titles, people, moods</string>
     <string name="search_browse_mood">BROWSE BY MOOD</string>
-    <string name="search_trending_label">TRENDING SEARCHES</string>
+    <string name="search_trending_label">TRENDING TODAY</string>
+    <string name="search_recent_label">RECENT SEARCHES</string>
+    <string name="search_clear_all">Clear all</string>
     <string name="search_no_results">No results found</string>
     <string name="search_no_results_sub">No results found for “%1$s”. Here are popular titles you might like.</string>
     <string name="search_suggestions_header">Popular &amp; Trending</string>

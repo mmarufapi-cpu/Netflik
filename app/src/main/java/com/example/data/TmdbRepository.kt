@@ -532,6 +532,56 @@ class TmdbRepository(
     }
 
     /**
+     * Real-time daily trending movies & TV shows for live Trending Searches.
+     */
+    suspend fun getTrendingToday(page: Int = 1): ApiResult<List<MediaItem>> {
+        if (!hasValidToken()) return ApiResult.MissingToken
+        val safePage = page.coerceIn(1, 2)
+        return when (val res = tmdbFetch("/trending/all/day?page=$safePage")) {
+            is ApiResult.MissingToken -> ApiResult.MissingToken
+            is ApiResult.Error -> ApiResult.Error(res.message)
+            is ApiResult.Success -> {
+                val arr = res.data.optJSONArray("results") ?: JSONArray()
+                val items = buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val type = obj.optString("media_type")
+                        if (type != "movie" && type != "tv") continue
+                        parseMediaObject(obj, forcedMediaType = type)?.let(::add)
+                    }
+                }
+                ApiResult.Success(items.distinctBy { it.uniqueKey })
+            }
+        }
+    }
+
+    /**
+     * Fast lightweight autocomplete suggestions from TMDB /search/multi.
+     */
+    suspend fun getSearchSuggestions(query: String, limit: Int = 6): ApiResult<List<MediaItem>> {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) return ApiResult.Success(emptyList())
+        if (!hasValidToken()) return ApiResult.MissingToken
+        val encoded = java.net.URLEncoder.encode(trimmed, "UTF-8")
+        return when (val res = tmdbFetch("/search/multi?query=$encoded&page=1&include_adult=false")) {
+            is ApiResult.MissingToken -> ApiResult.MissingToken
+            is ApiResult.Error -> ApiResult.Error(res.message)
+            is ApiResult.Success -> {
+                val arr = res.data.optJSONArray("results") ?: JSONArray()
+                val items = buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val type = obj.optString("media_type")
+                        if (type != "movie" && type != "tv") continue
+                        parseMediaObject(obj, forcedMediaType = type)?.let(::add)
+                    }
+                }
+                ApiResult.Success(items.distinctBy { it.uniqueKey }.take(limit))
+            }
+        }
+    }
+
+    /**
      * Global multi search (excluding person entries, max 15).
      */
     suspend fun searchMulti(query: String): ApiResult<List<MediaItem>> {

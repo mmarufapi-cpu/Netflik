@@ -63,6 +63,27 @@ private data class GenreAlias(
  */
 object SearchFuzzyMatcher {
 
+    private val quickSuggestionCatalog = listOf(
+        "Action Movies", "Horror Movies", "Comedy Movies", "Thriller Movies", "Romantic Movies",
+        "Sci-Fi Movies", "Crime Series", "Documentary", "Animation", "Anime", "K-Drama",
+        "Bangladesh", "Bangla Movies", "Dhallywood", "India", "Bollywood", "Hindi Movies",
+        "South Indian", "Tamil Movies", "Telugu Movies", "Malayalam Movies", "Pakistan",
+        "South Korea", "Korean Movies", "Japan", "Japanese Movies", "China", "C-Drama",
+        "Turkey", "Turkish Drama", "USA", "Hollywood", "UK", "British Series", "France",
+        "Spain", "Spanish Series", "Germany", "Italy", "Iran", "Thailand", "Indonesia",
+        "90s Movies", "2000s Movies", "2010s Movies", "2020s Movies", "Mumbai", "Dhaka", "Tokyo", "Seoul",
+    )
+
+    fun suggestKeywords(rawPrefix: String, limit: Int = 4): List<String> {
+        val q = rawPrefix.trim().lowercase()
+        if (q.length < 2) return emptyList()
+        val starts = quickSuggestionCatalog.filter { it.lowercase().startsWith(q) && !it.equals(rawPrefix.trim(), true) }
+        val contains = quickSuggestionCatalog.filter {
+            !it.lowercase().startsWith(q) && it.lowercase().contains(q) && !it.equals(rawPrefix.trim(), true)
+        }
+        return (starts + contains).distinctBy { it.lowercase() }.take(limit)
+    }
+
     private val movieTypeWords = setOf("movie", "movies", "film", "films", "cinema", "flick", "flicks", "bollywood", "hollywood", "tollywood", "kollywood")
     private val tvTypeWords = setOf("series", "show", "shows", "tv", "webseries", "drama", "dramas", "kdrama", "season", "episode", "ep", "episodes", "sitcom")
 

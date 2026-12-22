@@ -34,7 +34,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,10 +51,15 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -66,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
 import com.example.R
 import com.example.data.MediaItem
+import com.example.data.SearchFuzzyMatcher
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.MediaGridCard
 import com.example.ui.components.NetflikCornerBadge
@@ -114,11 +123,17 @@ fun SearchScreen(
     query: String,
     uiState: SearchUiState,
     trendingItems: List<MediaItem>,
+    recentSearches: List<String> = emptyList(),
+    searchSuggestions: List<MediaItem> = emptyList(),
     moodBackdrops: Map<String, String> = emptyMap(),
     onQueryChange: (String) -> Unit,
     onSearchSubmit: (String) -> Unit,
+    onRemoveRecentSearch: (String) -> Unit = {},
+    onClearRecentSearches: () -> Unit = {},
+    onRefreshDiscovery: () -> Unit = {},
     onMoodClick: (MoodCategory) -> Unit,
     onItemClick: (MediaItem) -> Unit,
+    onTrendingClick: (MediaItem) -> Unit = onItemClick,
     onLoadMore: () -> Unit = {},
     onOpenTokenDialog: () -> Unit,
     onSaveToken: (String) -> Unit,
@@ -127,6 +142,20 @@ fun SearchScreen(
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
+    var isSearchFocused by remember { mutableStateOf(false) }
+    val trimmedQuery = query.trim()
+    val keywordSuggestions = remember(trimmedQuery) {
+        SearchFuzzyMatcher.suggestKeywords(trimmedQuery, limit = 3)
+    }
+    val recentMatches = remember(trimmedQuery, recentSearches) {
+        if (trimmedQuery.isEmpty()) emptyList()
+        else recentSearches.filter {
+            it.lowercase().contains(trimmedQuery.lowercase()) && !it.equals(trimmedQuery, true)
+        }.take(2)
+    }
+    val showLiveSuggestions = isSearchFocused &&
+        trimmedQuery.length >= 2 &&
+        (recentMatches.isNotEmpty() || keywordSuggestions.isNotEmpty() || searchSuggestions.isNotEmpty())
 
     Column(
         modifier = modifier
@@ -194,10 +223,150 @@ fun SearchScreen(
             ),
             modifier = Modifier
                 .fillMaxWidth()
+                .onFocusChanged { isSearchFocused = it.isFocused }
                 .testTag("search_input"),
         )
 
-        Spacer(modifier = Modifier.height(18.dp))
+        if (showLiveSuggestions) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 2.dp,
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("search_suggestions_panel"),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    recentMatches.forEach { prev ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    focusManager.clearFocus()
+                                    onSearchSubmit(prev)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.History,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = prev,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.NorthWest,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+
+                    keywordSuggestions.forEach { hint ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    focusManager.clearFocus()
+                                    onSearchSubmit(hint)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = hint,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.NorthWest,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+
+                    searchSuggestions.take(4).forEach { suggestion ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    focusManager.clearFocus()
+                                    onTrendingClick(suggestion)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(42.dp)
+                                    .height(28.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            ) {
+                                val thumb = suggestion.backdropUrl ?: suggestion.posterUrl
+                                if (!thumb.isNullOrBlank()) {
+                                    SubcomposeAsyncImage(
+                                        model = thumb,
+                                        contentDescription = suggestion.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = suggestion.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val subMeta = buildList {
+                                    if (suggestion.year.isNotBlank()) add(suggestion.year)
+                                    if (suggestion.voteAverage > 0.0) add("★ ${suggestion.formattedRating}")
+                                }.joinToString(" • ")
+                                if (subMeta.isNotEmpty()) {
+                                    Text(
+                                        text = subMeta,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
 
         AnimatedContent(
             targetState = uiState,
@@ -223,13 +392,101 @@ fun SearchScreen(
                     contentPadding = PaddingValues(bottom = 120.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
+                    if (recentSearches.isNotEmpty()) {
+                        item(key = "recent_header") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.search_recent_label),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = stringResource(R.string.search_clear_all),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(onClick = onClearRecentSearches)
+                                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                                        .testTag("clear_recent_searches_button"),
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+
+                        items(recentSearches.take(6), key = { "rec_$it" }) { prev ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        focusManager.clearFocus()
+                                        onSearchSubmit(prev)
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = prev,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { onRemoveRecentSearch(prev) },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Remove $prev",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        item(key = "recent_spacer") {
+                            Spacer(modifier = Modifier.height(14.dp))
+                        }
+                    }
+
                     item(key = "mood_header") {
-                        Text(
-                            text = stringResource(R.string.search_browse_mood),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.search_browse_mood),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            IconButton(
+                                onClick = onRefreshDiscovery,
+                                modifier = Modifier.testTag("search_refresh_discovery_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Refresh moods and trending",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
 
                     item(key = "mood_grid") {
@@ -325,11 +582,14 @@ fun SearchScreen(
                             Spacer(modifier = Modifier.height(6.dp))
                         }
 
-                        items(trendingItems.take(6), key = { "ts_${it.uniqueKey}" }) { item ->
+                        items(trendingItems.take(8), key = { "ts_${it.uniqueKey}" }) { item ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onItemClick(item) }
+                                    .clickable {
+                                        focusManager.clearFocus()
+                                        onTrendingClick(item)
+                                    }
                                     .padding(vertical = 8.dp)
                                     .testTag("trending_search_${item.uniqueKey}"),
                                 verticalAlignment = Alignment.CenterVertically,

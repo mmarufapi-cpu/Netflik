@@ -189,6 +189,8 @@ private fun NetflikApp(
     val isLoadingMoreHome by viewModel.isLoadingMoreHome.collectAsStateWithLifecycle()
     val hasMoreHomePages by viewModel.hasMoreHomePages.collectAsStateWithLifecycle()
     val moodBackdrops by viewModel.moodBackdrops.collectAsStateWithLifecycle()
+    val trendingSearchItems by viewModel.trendingSearchItems.collectAsStateWithLifecycle()
+    val searchSuggestions by viewModel.searchSuggestions.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
     val detailState by viewModel.detailState.collectAsStateWithLifecycle()
@@ -197,6 +199,7 @@ private fun NetflikApp(
     val watchHistory by viewModel.watchHistory.collectAsStateWithLifecycle()
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
+    val tvRecentSearches by viewModel.tvRecentSearches.collectAsStateWithLifecycle()
     val customTmdbToken by viewModel.customTmdbToken.collectAsStateWithLifecycle()
     val preferredSourceId by viewModel.preferredSourceId.collectAsStateWithLifecycle()
     val autoplayNext by viewModel.autoplayNext.collectAsStateWithLifecycle()
@@ -252,10 +255,18 @@ private fun NetflikApp(
     val navInactive = if (isDark) NetflikDarkNavInactive else NetflikLightNavInactive
 
     val topOverlay = overlayStack.lastOrNull()
-    val trendingForSearch = (homeState as? HomeUiState.Success)
-        ?.feed
-        ?.topRated
-        .orEmpty()
+    val trendingForSearch = trendingSearchItems.ifEmpty {
+        val feed = (homeState as? HomeUiState.Success)?.feed
+        if (feed == null) emptyList() else {
+            buildList {
+                val max = maxOf(feed.trendingMovies.size, feed.trendingTv.size)
+                for (i in 0 until max) {
+                    feed.trendingMovies.getOrNull(i)?.let(::add)
+                    feed.trendingTv.getOrNull(i)?.let(::add)
+                }
+            }.distinctBy { it.uniqueKey }
+        }
+    }
 
     fun switchTab(tab: MainTab) {
         viewModel.selectTab(tab)
@@ -321,13 +332,22 @@ private fun NetflikApp(
                             query = searchQuery,
                             uiState = searchState,
                             trendingItems = trendingForSearch,
+                            recentSearches = recentSearches,
+                            searchSuggestions = searchSuggestions,
                             moodBackdrops = moodBackdrops,
                             onQueryChange = viewModel::onSearchQueryChange,
                             onSearchSubmit = viewModel::submitSearch,
+                            onRemoveRecentSearch = viewModel::removeRecentSearch,
+                            onClearRecentSearches = viewModel::clearRecentSearches,
+                            onRefreshDiscovery = viewModel::refreshSearchDiscovery,
                             onMoodClick = { mood ->
                                 viewModel.searchByMood(mood.name, mood.movieGenreId, mood.tvGenreId)
                             },
                             onItemClick = viewModel::openDetail,
+                            onTrendingClick = { item ->
+                                viewModel.recordMovieSearchHistory(item.title)
+                                viewModel.openDetail(item)
+                            },
                             onLoadMore = viewModel::loadMoreSearchResults,
                             onOpenTokenDialog = viewModel::openTokenDialog,
                             onSaveToken = viewModel::saveTmdbToken,
@@ -569,6 +589,10 @@ private fun NetflikApp(
                 favoriteIds = tvFavorites,
                 autoSwitchStreams = tvAutoSwitch,
                 themeMode = themeMode,
+                recentSearches = tvRecentSearches,
+                onAddRecentSearch = viewModel::addTvRecentSearch,
+                onRemoveRecentSearch = viewModel::removeTvRecentSearch,
+                onClearRecentSearches = viewModel::clearTvRecentSearches,
                 onRetry = { viewModel.loadTvChannels(forceRefresh = true) },
                 onToggleFavorite = viewModel::toggleTvFavorite,
                 onToggleAutoSwitch = viewModel::setTvAutoSwitch,

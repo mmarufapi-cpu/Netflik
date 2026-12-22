@@ -27,6 +27,7 @@ class PreferencesRepository(private val context: Context) {
         val KEY_HISTORY = stringPreferencesKey("history_json")
         val KEY_LAST_SOURCE = stringPreferencesKey("last_source_id")
         val KEY_RECENT_SEARCHES = stringPreferencesKey("recent_searches_json")
+        val KEY_TV_RECENT_SEARCHES = stringPreferencesKey("tv_recent_searches_json")
         val KEY_TMDB_TOKEN = stringPreferencesKey("custom_tmdb_token")
         val KEY_AUTOPLAY_NEXT = booleanPreferencesKey("autoplay_next")
         val KEY_PROFILE_INDEX = intPreferencesKey("profile_index")
@@ -59,6 +60,10 @@ class PreferencesRepository(private val context: Context) {
 
     val recentSearches: Flow<List<String>> = safeData.map { prefs ->
         decodeStringList(prefs[KEY_RECENT_SEARCHES])
+    }
+
+    val tvRecentSearches: Flow<List<String>> = safeData.map { prefs ->
+        decodeStringList(prefs[KEY_TV_RECENT_SEARCHES])
     }
 
     val customTmdbToken: Flow<String> = safeData.map { prefs ->
@@ -255,9 +260,44 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun removeRecentSearch(query: String) {
+        val clean = query.trim()
+        context.streambertDataStore.edit { prefs ->
+            val current = decodeStringList(prefs[KEY_RECENT_SEARCHES]).toMutableList()
+            current.removeAll { it.equals(clean, ignoreCase = true) }
+            prefs[KEY_RECENT_SEARCHES] = JSONArray(current).toString()
+        }
+    }
+
     suspend fun clearRecentSearches() {
         context.streambertDataStore.edit { prefs ->
             prefs.remove(KEY_RECENT_SEARCHES)
+        }
+    }
+
+    suspend fun addTvRecentSearch(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) return
+        context.streambertDataStore.edit { prefs ->
+            val current = decodeStringList(prefs[KEY_TV_RECENT_SEARCHES]).toMutableList()
+            current.removeAll { it.equals(clean, ignoreCase = true) }
+            current.add(0, clean)
+            prefs[KEY_TV_RECENT_SEARCHES] = JSONArray(current.take(MAX_SEARCHES)).toString()
+        }
+    }
+
+    suspend fun removeTvRecentSearch(query: String) {
+        val clean = query.trim()
+        context.streambertDataStore.edit { prefs ->
+            val current = decodeStringList(prefs[KEY_TV_RECENT_SEARCHES]).toMutableList()
+            current.removeAll { it.equals(clean, ignoreCase = true) }
+            prefs[KEY_TV_RECENT_SEARCHES] = JSONArray(current).toString()
+        }
+    }
+
+    suspend fun clearTvRecentSearches() {
+        context.streambertDataStore.edit { prefs ->
+            prefs.remove(KEY_TV_RECENT_SEARCHES)
         }
     }
 
