@@ -64,6 +64,7 @@ import com.example.player.PlayerSource
 import com.example.player.PlayerTrackBridge
 import com.example.player.PlayerTracksSnapshot
 import com.example.player.StreamSources
+import com.example.ui.components.DelayedNetflikPlaceholder
 import com.example.ui.components.NetflikImagePlaceholder
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -836,9 +837,8 @@ private fun PlayerEpisodeRow(
                         contentDescription = episode.name,
                         contentScale = ContentScale.Crop,
                         loading = {
-                            NetflikImagePlaceholder(
+                            DelayedNetflikPlaceholder(
                                 modifier = Modifier.fillMaxSize(),
-                                animated = true,
                                 logoFraction = 0.36f,
                             )
                         },

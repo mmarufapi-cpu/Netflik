@@ -71,6 +71,7 @@ import com.example.data.MediaItem
 import com.example.data.PersonDetail
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
+import com.example.ui.components.DelayedNetflikPlaceholder
 import com.example.ui.components.MediaGridCard
 import com.example.ui.components.NetflikImagePlaceholder
 import com.example.ui.components.TokenMissingState
@@ -251,9 +252,8 @@ private fun PersonDetailContent(
                 ) {
                     if (!photoUrl.isNullOrBlank() && !loadFailed) {
                         if (isLoading) {
-                            NetflikImagePlaceholder(
+                            DelayedNetflikPlaceholder(
                                 modifier = Modifier.fillMaxSize(),
-                                animated = true,
                                 logoFraction = 0.34f,
                             )
                         }

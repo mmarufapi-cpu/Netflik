@@ -68,6 +68,7 @@ import com.example.data.WatchHistoryEntry
 import com.example.download.DownloadEntry
 import com.example.download.DownloadStatus
 import com.example.player.StreamSources
+import com.example.ui.components.DelayedNetflikPlaceholder
 import com.example.ui.components.MediaGridCard
 import com.example.ui.components.NetflikImagePlaceholder
 
@@ -288,9 +289,8 @@ private fun DownloadRowCard(
                 var posterFailed by remember(posterUrl) { mutableStateOf(posterUrl.isNullOrBlank()) }
                 if (!posterUrl.isNullOrBlank() && !posterFailed) {
                     if (posterLoading) {
-                        NetflikImagePlaceholder(
+                        DelayedNetflikPlaceholder(
                             modifier = Modifier.fillMaxSize(),
-                            animated = true,
                             logoFraction = 0.36f,
                         )
                     }

@@ -16,6 +16,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -108,6 +109,7 @@ import com.example.ui.components.ContinueWatchingCard
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.HomeSkeletonView
 import com.example.ui.components.MediaSectionRow
+import com.example.ui.components.DelayedNetflikPlaceholder
 import com.example.ui.components.NetflikCornerBadge
 import com.example.ui.components.NetflikImagePlaceholder
 import com.example.ui.components.NetflikWordmark
@@ -333,9 +335,9 @@ fun HomeScreen(
                         if (isPortraitHero) {
                             val byHeight = maxHeight * 0.62f
                             val byWidth = maxWidth * 1.28f
-                            minOf(byHeight, byWidth).coerceIn(360.dp, 580.dp)
+                            minOf(byHeight, byWidth).coerceIn(390.dp, 580.dp)
                         } else {
-                            (maxHeight * 0.66f).coerceIn(300.dp, 520.dp)
+                            (maxHeight * 0.66f).coerceIn(320.dp, 520.dp)
                         }
                     }
 
@@ -366,7 +368,7 @@ fun HomeScreen(
                             )
                         }
 
-                        // Continue Watching filtered strictly to match active tab
+                        // Continue Watching filtered strictly to match active tab & sized cleanly per screen width
                         if (filteredHistory.isNotEmpty()) {
                             item(key = "continue_watching_${activeTab.name}") {
                                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -374,20 +376,40 @@ fun HomeScreen(
                                         text = stringResource(R.string.section_recently_watched),
                                         style = MaterialTheme.typography.titleLarge,
                                         color = MaterialTheme.colorScheme.onBackground,
-                                        modifier = Modifier.padding(horizontal = 20.dp),
+                                        modifier = Modifier.padding(horizontal = 18.dp),
                                     )
                                     Spacer(modifier = Modifier.height(10.dp))
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 20.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        items(filteredHistory, key = { "hist_${it.item.uniqueKey}" }) { entry ->
-                                            ContinueWatchingCard(
-                                                entry = entry,
-                                                onPlayClick = {
-                                                    onQuickPlay(entry.item, entry.season, entry.episode)
-                                                },
-                                            )
+                                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                        val sidePad = 18.dp
+                                        val gap = 10.dp
+                                        val visibleCards = if (maxWidth >= 700.dp) 3 else 2
+                                        val cwWidth = if (filteredHistory.size == 1) {
+                                            minOf(maxWidth - sidePad * 2, 260.dp)
+                                        } else {
+                                            ((maxWidth - sidePad * 2 - gap * (visibleCards - 1)) / visibleCards)
+                                                .coerceAtLeast(148.dp)
+                                        }
+                                        val cwState = rememberLazyListState()
+                                        val cwFling = rememberSnapFlingBehavior(lazyListState = cwState)
+                                        LazyRow(
+                                            state = cwState,
+                                            flingBehavior = cwFling,
+                                            contentPadding = PaddingValues(horizontal = sidePad),
+                                            horizontalArrangement = Arrangement.spacedBy(gap),
+                                        ) {
+                                            items(
+                                                items = filteredHistory,
+                                                key = { "hist_${it.item.uniqueKey}" },
+                                                contentType = { "continue_watching_card" },
+                                            ) { entry ->
+                                                ContinueWatchingCard(
+                                                    entry = entry,
+                                                    cardWidth = cwWidth,
+                                                    onPlayClick = {
+                                                        onQuickPlay(entry.item, entry.season, entry.episode)
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -694,26 +716,37 @@ private fun TabSectionShimmerRow() {
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 18.dp)
                 .width(170.dp)
                 .height(20.dp)
                 .clip(RoundedCornerShape(6.dp))
                 .shimmerEffect(),
         )
         Spacer(modifier = Modifier.height(10.dp))
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            userScrollEnabled = false,
-        ) {
-            items(4) {
-                Box(
-                    modifier = Modifier
-                        .width(108.dp)
-                        .height(162.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .shimmerEffect(),
-                )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val visibleCols = when {
+                maxWidth >= 840.dp -> 6
+                maxWidth >= 600.dp -> 4
+                else -> 3
+            }
+            val sidePad = 18.dp
+            val gap = 10.dp
+            val cardWidth = ((maxWidth - sidePad * 2 - gap * (visibleCols - 1)) / visibleCols)
+                .coerceAtLeast(88.dp)
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = sidePad),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+                userScrollEnabled = false,
+            ) {
+                items(visibleCols) {
+                    Box(
+                        modifier = Modifier
+                            .width(cardWidth)
+                            .aspectRatio(2f / 3f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .shimmerEffect(),
+                    )
+                }
             }
         }
     }
@@ -1385,9 +1418,8 @@ private fun HeroBannerImage(
             .background(MaterialTheme.colorScheme.background),
     ) {
         if (isLoading && !activeUrl.isNullOrBlank()) {
-            NetflikImagePlaceholder(
+            DelayedNetflikPlaceholder(
                 modifier = Modifier.fillMaxSize(),
-                animated = true,
                 logoFraction = 0.16f,
             )
         }
@@ -1454,9 +1486,8 @@ private fun ExplorePosterCell(
             var isLoading by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(!primaryUrl.isNullOrBlank()) }
             if (!activeUrl.isNullOrBlank() && !loadFailed) {
                 if (isLoading) {
-                    NetflikImagePlaceholder(
+                    DelayedNetflikPlaceholder(
                         modifier = Modifier.fillMaxSize(),
-                        animated = true,
                         logoFraction = 0.30f,
                     )
                 }

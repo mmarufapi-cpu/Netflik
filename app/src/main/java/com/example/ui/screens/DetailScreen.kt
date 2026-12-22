@@ -102,6 +102,7 @@ import com.example.download.VideoQualityOption
 import com.example.ui.components.DetailSkeletonView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.NETFLIK_SHARE_URL
+import com.example.ui.components.DelayedNetflikPlaceholder
 import com.example.ui.components.NetflikCornerBadge
 import com.example.ui.components.NetflikImagePlaceholder
 import com.example.ui.components.NetflikWordmark
@@ -350,9 +351,8 @@ fun DetailScreen(
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
                             loading = {
-                                NetflikImagePlaceholder(
+                                DelayedNetflikPlaceholder(
                                     modifier = Modifier.fillMaxSize(),
-                                    animated = true,
                                     logoFraction = 0.18f,
                                 )
                             },
@@ -671,9 +671,8 @@ fun DetailScreen(
                                                 var recFailed by remember(rec.uniqueKey, recPrimary) { mutableStateOf(recPrimary.isNullOrBlank()) }
                                                 if (!recUrl.isNullOrBlank() && !recFailed) {
                                                     if (recLoading) {
-                                                        NetflikImagePlaceholder(
+                                                        DelayedNetflikPlaceholder(
                                                             modifier = Modifier.fillMaxSize(),
-                                                            animated = true,
                                                             logoFraction = 0.30f,
                                                         )
                                                     }
@@ -1204,9 +1203,8 @@ private fun CastAvatarCard(
                 var castLoading by remember(member.profileUrl) { mutableStateOf(true) }
                 var castFailed by remember(member.profileUrl) { mutableStateOf(false) }
                 if (castLoading) {
-                    NetflikImagePlaceholder(
+                    DelayedNetflikPlaceholder(
                         modifier = Modifier.fillMaxSize(),
-                        animated = true,
                         logoFraction = 0.34f,
                     )
                 }
@@ -1297,9 +1295,8 @@ private fun EpisodeRowItem(
                 }
                 if (!activeThumb.isNullOrBlank() && !thumbFailed) {
                     if (thumbLoading) {
-                        NetflikImagePlaceholder(
+                        DelayedNetflikPlaceholder(
                             modifier = Modifier.fillMaxSize(),
-                            animated = true,
                             logoFraction = 0.32f,
                         )
                     }

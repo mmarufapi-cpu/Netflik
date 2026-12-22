@@ -28,7 +28,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -41,6 +45,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.theme.LocalIsDarkTheme
+import kotlinx.coroutines.delay
 
 /**
  * Lightweight, GPU-composited skeleton shimmer pulse that animates on the render thread
@@ -68,8 +73,8 @@ fun Modifier.shimmerEffect(): Modifier = composed {
 }
 
 /**
- * Theme-aware Netflik logo placeholder used while covers, episode stills, cast portraits,
- * channel logos, recommendations, and mood artwork are loading or fall back.
+ * Theme-aware Netflik logo placeholder used ONLY when an image is genuinely slow to load
+ * or fails / is unavailable.
  */
 @Composable
 fun NetflikImagePlaceholder(
@@ -105,97 +110,137 @@ fun NetflikImagePlaceholder(
     }
 }
 
+/**
+ * Shows the theme-aware Netflik logo shimmer ONLY if loading persists beyond [delayMillis],
+ * so cached or fast-loading images appear cleanly with zero unnecessary fallback flash.
+ */
+@Composable
+fun DelayedNetflikPlaceholder(
+    modifier: Modifier = Modifier,
+    delayMillis: Long = 160L,
+    logoFraction: Float = 0.32f,
+) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(delayMillis)
+        visible = true
+    }
+    if (visible) {
+        NetflikImagePlaceholder(
+            modifier = modifier,
+            animated = true,
+            logoFraction = logoFraction,
+        )
+    } else {
+        Box(modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerLow))
+    }
+}
+
 @Composable
 fun HomeSkeletonView(modifier: Modifier = Modifier) {
-    LazyColumn(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(bottom = 128.dp),
-        userScrollEnabled = true,
-        verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
-        item(key = "skeleton_hero") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(460.dp),
-            ) {
-                NetflikImagePlaceholder(
-                    modifier = Modifier.fillMaxSize(),
-                    animated = true,
-                    logoFraction = 0.16f,
-                )
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(210.dp)
-                            .height(32.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .shimmerEffect(),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(120.dp)
-                            .height(14.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .shimmerEffect(),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(156.dp)
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(21.dp))
-                            .shimmerEffect(),
-                    )
-                }
-            }
+        val visibleCols = when {
+            maxWidth >= 840.dp -> 6
+            maxWidth >= 600.dp -> 4
+            else -> 3
         }
+        val gap = 10.dp
+        val sidePad = 18.dp
+        val cardWidth = ((maxWidth - sidePad * 2 - gap * (visibleCols - 1)) / visibleCols)
+            .coerceAtLeast(88.dp)
 
-        items(4, key = { "skeleton_row_$it" }) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 128.dp),
+            userScrollEnabled = true,
+            verticalArrangement = Arrangement.spacedBy(22.dp),
+        ) {
+            item(key = "skeleton_hero") {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                        .height(440.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .width(148.dp)
-                            .height(20.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .shimmerEffect(),
+                    NetflikImagePlaceholder(
+                        modifier = Modifier.fillMaxSize(),
+                        animated = true,
+                        logoFraction = 0.16f,
                     )
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .width(64.dp)
-                            .height(14.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .shimmerEffect(),
-                    )
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(5) {
-                        NetflikImagePlaceholder(
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .width(108.dp)
-                                .height(162.dp)
-                                .clip(RoundedCornerShape(10.dp)),
-                            animated = true,
-                            logoFraction = 0.28f,
+                                .width(210.dp)
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .shimmerEffect(),
                         )
+                        Box(
+                            modifier = Modifier
+                                .width(120.dp)
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .shimmerEffect(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(156.dp)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(21.dp))
+                                .shimmerEffect(),
+                        )
+                    }
+                }
+            }
+
+            items(4, key = { "skeleton_row_$it" }) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = sidePad),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(148.dp)
+                                .height(20.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .shimmerEffect(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(64.dp)
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .shimmerEffect(),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = sidePad),
+                        horizontalArrangement = Arrangement.spacedBy(gap),
+                    ) {
+                        items(visibleCols) {
+                            NetflikImagePlaceholder(
+                                modifier = Modifier
+                                    .width(cardWidth)
+                                    .aspectRatio(2f / 3f)
+                                    .clip(RoundedCornerShape(10.dp)),
+                                animated = true,
+                                logoFraction = 0.28f,
+                            )
+                        }
                     }
                 }
             }

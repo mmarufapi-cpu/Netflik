@@ -12,8 +12,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -78,6 +81,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -203,7 +207,7 @@ fun MediaTypeBadge(
 }
 
 /**
- * Compact portrait poster card (108x162, 10dp radius)
+ * Responsive portrait poster card (2:3 aspect ratio, 10dp radius)
  */
 @Composable
 fun MediaPosterCard(
@@ -211,6 +215,7 @@ fun MediaPosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     showTypeBadge: Boolean = false,
+    cardWidth: Dp = 108.dp,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -221,14 +226,14 @@ fun MediaPosterCard(
     )
     Box(
         modifier = modifier
-            .width(108.dp)
-            .height(162.dp)
+            .width(cardWidth)
+            .aspectRatio(2f / 3f)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.foundation.LocalIndication.current,
@@ -244,9 +249,8 @@ fun MediaPosterCard(
         var isLoading by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(!primaryUrl.isNullOrBlank()) }
         if (!activeUrl.isNullOrBlank() && !loadFailed) {
             if (isLoading) {
-                NetflikImagePlaceholder(
+                DelayedNetflikPlaceholder(
                     modifier = Modifier.fillMaxSize(),
-                    animated = true,
                     logoFraction = 0.30f,
                 )
             }
@@ -357,9 +361,8 @@ fun MediaGridCard(
             var isLoading by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(!primaryUrl.isNullOrBlank()) }
             if (!activeUrl.isNullOrBlank() && !loadFailed) {
                 if (isLoading) {
-                    NetflikImagePlaceholder(
+                    DelayedNetflikPlaceholder(
                         modifier = Modifier.fillMaxSize(),
-                        animated = true,
                         logoFraction = 0.30f,
                     )
                 }
@@ -447,6 +450,7 @@ fun ContinueWatchingCard(
     entry: WatchHistoryEntry,
     onPlayClick: () -> Unit,
     modifier: Modifier = Modifier,
+    cardWidth: Dp = 200.dp,
 ) {
     val item = entry.item
     val interactionSource = remember { MutableInteractionSource() }
@@ -458,7 +462,7 @@ fun ContinueWatchingCard(
     )
     Card(
         modifier = modifier
-            .width(220.dp)
+            .width(cardWidth)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -471,7 +475,7 @@ fun ContinueWatchingCard(
             )
             .testTag("history_card_${item.mediaType}_${item.id}"),
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Box(
             modifier = Modifier
@@ -486,9 +490,8 @@ fun ContinueWatchingCard(
             var isLoading by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(!primaryUrl.isNullOrBlank()) }
             if (!activeUrl.isNullOrBlank() && !loadFailed) {
                 if (isLoading) {
-                    NetflikImagePlaceholder(
+                    DelayedNetflikPlaceholder(
                         modifier = Modifier.fillMaxSize(),
-                        animated = true,
                         logoFraction = 0.30f,
                     )
                 }
@@ -588,7 +591,7 @@ fun MediaSectionRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp),
+                .padding(horizontal = 18.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -611,16 +614,34 @@ fun MediaSectionRow(
             }
         }
         Spacer(modifier = Modifier.height(10.dp))
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            items(items, key = { it.uniqueKey }) { item ->
-                MediaPosterCard(
-                    item = item,
-                    onClick = { onItemClick(item) },
-                    showTypeBadge = showTypeBadge,
-                )
+        // Dynamically size cards to fit exactly 3 full posters on phones (4 on foldables, 6 on tablets)
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val visibleCols = when {
+                maxWidth >= 840.dp -> 6
+                maxWidth >= 600.dp -> 4
+                else -> 3
+            }
+            val sidePad = 18.dp
+            val gap = 10.dp
+            val cardWidth = ((maxWidth - sidePad * 2 - gap * (visibleCols - 1)) / visibleCols)
+                .coerceAtLeast(88.dp)
+            val rowState = rememberLazyListState()
+            val flingBehavior = rememberSnapFlingBehavior(lazyListState = rowState)
+
+            LazyRow(
+                state = rowState,
+                flingBehavior = flingBehavior,
+                contentPadding = PaddingValues(horizontal = sidePad),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                items(items, key = { it.uniqueKey }, contentType = { "poster_card" }) { item ->
+                    MediaPosterCard(
+                        item = item,
+                        onClick = { onItemClick(item) },
+                        showTypeBadge = showTypeBadge,
+                        cardWidth = cardWidth,
+                    )
+                }
             }
         }
     }

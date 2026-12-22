@@ -87,6 +87,8 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,6 +97,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -103,6 +106,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -126,6 +130,7 @@ import coil.ImageLoader
 import coil.compose.SubcomposeAsyncImage
 import coil.decode.SvgDecoder
 import com.example.R
+import com.example.ui.components.DelayedNetflikPlaceholder
 import com.example.ui.components.NetflikImagePlaceholder
 import com.example.ui.components.ShareAppDialog
 import com.example.ui.components.rememberCollapsibleNavState
@@ -332,7 +337,6 @@ fun TvModeScreen(
                             isRefreshing = isRefreshing,
                             allChannels = allChannels,
                             allCount = allChannels.size,
-                            categoryCounts = categoryCounts,
                             filteredChannels = filteredChannels,
                             liveSuggestions = liveSuggestions,
                             searchQuery = searchQuery,
@@ -345,7 +349,7 @@ fun TvModeScreen(
                             },
                             onRemoveRecentSearch = onRemoveRecentSearch,
                             onClearRecentSearches = onClearRecentSearches,
-                            onSelectCategory = { cat -> filterState = filterState.copy(selectedCategory = cat) },
+                            onResetFilters = { filterState = TvFilterState() },
                             onOpenFilters = { showFiltersSheet = true },
                             onRetry = onRetry,
                             onChannelClick = { ch ->
@@ -446,11 +450,13 @@ fun TvModeScreen(
         if (showFiltersSheet) {
             TvFiltersBottomSheet(
                 filterState = filterState,
+                allCount = allChannels.size,
+                categoryCounts = categoryCounts,
                 countryCounts = countryCounts,
                 resultCount = filteredChannels.size,
                 onUpdate = { filterState = it },
                 onReset = {
-                    filterState = TvFilterState(selectedCategory = filterState.selectedCategory)
+                    filterState = TvFilterState()
                 },
                 onDismiss = { showFiltersSheet = false },
             )
@@ -465,7 +471,6 @@ private fun TvLiveFeedTab(
     isRefreshing: Boolean,
     allChannels: List<TvChannel>,
     allCount: Int,
-    categoryCounts: List<Pair<String, Int>>,
     filteredChannels: List<TvChannel>,
     liveSuggestions: List<String>,
     searchQuery: String,
@@ -476,7 +481,7 @@ private fun TvLiveFeedTab(
     onSearchSubmit: (String) -> Unit,
     onRemoveRecentSearch: (String) -> Unit,
     onClearRecentSearches: () -> Unit,
-    onSelectCategory: (String) -> Unit,
+    onResetFilters: () -> Unit,
     onOpenFilters: () -> Unit,
     onRetry: () -> Unit,
     onChannelClick: (TvChannel) -> Unit,
@@ -493,10 +498,28 @@ private fun TvLiveFeedTab(
     val maxPullPx = with(density) { 165.dp.toPx() }
     val pullOffset = remember { Animatable(0f) }
 
+    // Smooth quick-return auto-hiding header (hides on scroll down, returns on slight scroll up)
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    var headerOffsetPx by remember { mutableFloatStateOf(0f) }
+    val defaultHeaderDp = 104.dp
+    val headerTopPadding = if (headerHeightPx > 0) {
+        with(density) { headerHeightPx.toDp() }
+    } else {
+        defaultHeaderDp
+    }
+
+    // Keep controls revealed when search query is active or focused
+    LaunchedEffect(searchQuery, isSearchFocused) {
+        if (searchQuery.isNotEmpty() || isSearchFocused) {
+            headerOffsetPx = 0f
+        }
+    }
+
     val busyRefreshing = isRefreshing || uiState is TvUiState.Loading
 
     LaunchedEffect(isRefreshing, busyRefreshing) {
         if (isRefreshing) {
+            headerOffsetPx = 0f
             pullOffset.animateTo(
                 targetValue = restingPx,
                 animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
@@ -509,17 +532,24 @@ private fun TvLiveFeedTab(
         }
     }
 
-    val pullToRefreshConnection = remember(busyRefreshing, triggerPx, maxPullPx) {
+    val scrollConnection = remember(busyRefreshing, triggerPx, maxPullPx) {
         object : NestedScrollConnection {
             private fun isAtTop(): Boolean =
                 listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
 
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (available.y < 0f && pullOffset.value > 0f && source == NestedScrollSource.UserInput) {
-                    val consumed = available.y.coerceAtLeast(-pullOffset.value)
+                val dy = available.y
+                if (dy < 0f && pullOffset.value > 0f && source == NestedScrollSource.UserInput) {
+                    val consumed = dy.coerceAtLeast(-pullOffset.value)
                     val next = (pullOffset.value + consumed).coerceAtLeast(0f)
                     scope.launch { pullOffset.snapTo(next) }
                     return Offset(0f, consumed)
+                }
+                // Quick-return hide/show of the frameless top bar
+                val maxHide = headerHeightPx.toFloat()
+                if (maxHide > 0f && !isSearchFocused && searchQuery.isEmpty() && pullOffset.value <= 0f) {
+                    val nextOffset = (headerOffsetPx + dy).coerceIn(-maxHide, 0f)
+                    headerOffsetPx = nextOffset
                 }
                 return Offset.Zero
             }
@@ -530,6 +560,9 @@ private fun TvLiveFeedTab(
                 source: NestedScrollSource,
             ): Offset {
                 if (source == NestedScrollSource.UserInput && available.y > 0f && isAtTop() && !busyRefreshing) {
+                    if (headerOffsetPx < -2f) {
+                        headerOffsetPx = 0f
+                    }
                     val current = pullOffset.value
                     val resistance = (1f - (current / maxPullPx)).coerceIn(0.16f, 0.62f)
                     val next = (current + available.y * resistance).coerceIn(0f, maxPullPx)
@@ -561,11 +594,14 @@ private fun TvLiveFeedTab(
         }
     }
 
+    val activeFilterCount = filterState.activeSheetFilterCount
+    val showScrolledDivider = listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .nestedScroll(pullToRefreshConnection),
+            .nestedScroll(scrollConnection),
     ) {
         LazyColumn(
             state = listState,
@@ -575,208 +611,48 @@ private fun TvLiveFeedTab(
                 .graphicsLayer {
                     translationY = pullOffset.value * 0.25f
                 },
-            contentPadding = PaddingValues(top = 10.dp, bottom = 124.dp),
+            contentPadding = PaddingValues(top = headerTopPadding + 6.dp, bottom = 124.dp),
         ) {
-            item(key = "tv_header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Image(
-                        painter = painterResource(
-                            id = if (isDark) R.drawable.logo_netflik_tv else R.drawable.logo_netflik_tv_light,
-                        ),
-                        contentDescription = "Netflik TV",
-                        contentScale = ContentScale.Fit,
+            if (activeFilterCount > 0 && uiState is TvUiState.Success) {
+                item(key = "tv_active_filter_summary") {
+                    val activeParts = buildList {
+                        if (filterState.selectedCategory != "All") add(filterState.selectedCategory)
+                        if (filterState.selectedCountry != "All") add(filterState.selectedCountry)
+                        if (filterState.favoritesOnly) add("Favorites")
+                        if (filterState.hdOnly) add("HD")
+                        if (filterState.multiStreamOnly) add("Multi-stream")
+                        if (filterState.sortOrder != TvSortOrder.DEFAULT) add(filterState.sortOrder.label)
+                    }
+                    Row(
                         modifier = Modifier
-                            .height(30.dp)
-                            .testTag("tv_brand_logo"),
-                    )
-                    if (allCount > 0) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                        ) {
-                            Text(
-                                text = "$allCount live",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-
-        stickyHeader(key = "tv_sticky_controls") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.background)
-                    .padding(top = 6.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(
+                        Text(
+                            text = "${activeParts.joinToString(" · ")} (${filteredChannels.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = stringResource(R.string.tv_filters_reset),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Box(
-                                modifier = Modifier.weight(1f),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                if (searchQuery.isEmpty()) {
-                                    Text(
-                                        text = stringResource(R.string.tv_search_hint),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                BasicTextField(
-                                    value = searchQuery,
-                                    onValueChange = onSearchChange,
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                    ),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    keyboardActions = KeyboardActions(
-                                        onSearch = {
-                                            onSearchSubmit(searchQuery)
-                                            focusManager.clearFocus()
-                                        },
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .onFocusChanged { isSearchFocused = it.isFocused }
-                                        .testTag("tv_search_input"),
-                                )
-                            }
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { onSearchChange("") },
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Clear search",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    val activeCount = filterState.activeSheetFilterCount
-                    Box {
-                        Surface(
-                            onClick = onOpenFilters,
-                            shape = CircleShape,
-                            color = if (activeCount > 0) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (activeCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                            ),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("tv_filters_button"),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Tune,
-                                    contentDescription = stringResource(R.string.tv_filters_title),
-                                    tint = if (activeCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.size(21.dp),
-                                )
-                            }
-                        }
-                        if (activeCount > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(18.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = activeCount.toString(),
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                        }
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onResetFilters() }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .testTag("tv_active_filter_reset"),
+                        )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                if (uiState is TvUiState.Success && categoryCounts.isNotEmpty()) {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        item(key = "cat_all") {
-                            TvCategoryChip(
-                                label = "All",
-                                count = allCount,
-                                selected = filterState.selectedCategory == "All",
-                                onClick = { onSelectCategory("All") },
-                                testTag = "tv_cat_all",
-                            )
-                        }
-                        items(categoryCounts, key = { "cat_${it.first}" }) { (cat, count) ->
-                            TvCategoryChip(
-                                label = cat,
-                                count = count,
-                                selected = filterState.selectedCategory.equals(cat, ignoreCase = true),
-                                onClick = { onSelectCategory(cat) },
-                                testTag = "tv_cat_${cat.lowercase().replace(' ', '_')}",
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                }
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                    thickness = 0.75.dp,
-                )
             }
-        }
 
         // Non-sticky live suggestions panel (scrolls naturally and never bloats sticky header)
         if (isSearchFocused && searchQuery.trim().length >= 2 && liveSuggestions.isNotEmpty()) {
@@ -855,6 +731,7 @@ private fun TvLiveFeedTab(
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(6.dp))
                                 .clickable { onClearRecentSearches() }
                                 .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -997,6 +874,163 @@ private fun TvLiveFeedTab(
                 }
             }
         }
+        }
+
+        // Frameless auto-hiding header (NO cards, NO borders, hides on scroll down & glides back on scroll up)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .clipToBounds(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        translationY = headerOffsetPx + pullOffset.value * 0.25f
+                    }
+                    .onSizeChanged { headerHeightPx = it.height }
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(top = 10.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Image(
+                        painter = painterResource(
+                            id = if (isDark) R.drawable.logo_netflik_tv else R.drawable.logo_netflik_tv_light,
+                        ),
+                        contentDescription = "Netflik TV",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .height(28.dp)
+                            .testTag("tv_brand_logo"),
+                    )
+                    if (allCount > 0) {
+                        Text(
+                            text = "$allCount live",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Completely flat, cardless search bar + bare filter icon button
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 6.dp)
+                        .height(48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = if (isSearchFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.tv_search_hint),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = onSearchChange,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onBackground,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    onSearchSubmit(searchQuery)
+                                    focusManager.clearFocus()
+                                },
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { isSearchFocused = it.isFocused }
+                                .testTag("tv_search_input"),
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onSearchChange("") },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear search",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+
+                    Box(contentAlignment = Alignment.Center) {
+                        IconButton(
+                            onClick = onOpenFilters,
+                            modifier = Modifier.testTag("tv_filters_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = stringResource(R.string.tv_filters_title),
+                                tint = if (activeFilterCount > 0) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onBackground
+                                },
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        if (activeFilterCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 6.dp, end = 6.dp)
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = activeFilterCount.toString(),
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(
+                    color = if (isSearchFocused) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                    } else if (showScrolledDivider) {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                    },
+                    thickness = if (isSearchFocused) 1.dp else 0.5.dp,
+                )
+            }
         }
 
         // Clean, native Material 3 circular pull-to-refresh disc (no cluttered text pill)
@@ -1256,25 +1290,9 @@ private fun TvLoadingGrid() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 6.dp),
+            .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Category chips shimmer row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            listOf(64.dp, 88.dp, 76.dp, 92.dp).forEach { chipW ->
-                Box(
-                    modifier = Modifier
-                        .width(chipW)
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(50))
-                        .shimmerEffect(),
-                )
-            }
-        }
-
         Text(
             text = stringResource(R.string.tv_loading_channels),
             style = MaterialTheme.typography.bodySmall,
@@ -1318,59 +1336,6 @@ private fun TvLoadingGrid() {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun TvCategoryChip(
-    label: String,
-    count: Int,
-    selected: Boolean,
-    onClick: () -> Unit,
-    testTag: String,
-) {
-    val bg by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
-        animationSpec = tween(200),
-        label = "tv_cat_bg",
-    )
-    val fg by animateColorAsState(
-        targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-        animationSpec = tween(200),
-        label = "tv_cat_fg",
-    )
-    val countColor = if (selected) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
-
-    Row(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .height(38.dp)
-            .clip(RoundedCornerShape(50))
-            .background(bg)
-            .border(
-                1.dp,
-                if (selected) Color.Transparent else MaterialTheme.colorScheme.outlineVariant,
-                RoundedCornerShape(50),
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            text = label,
-            color = fg,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
-        Text(
-            text = count.toString(),
-            color = countColor,
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
-        )
     }
 }
 
@@ -1477,11 +1442,10 @@ internal fun TvChannelLogoCircle(
                     )
                 },
                 loading = {
-                    NetflikImagePlaceholder(
+                    DelayedNetflikPlaceholder(
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(CircleShape),
-                        animated = true,
                         logoFraction = 0.40f,
                     )
                 },
@@ -1695,20 +1659,12 @@ private fun TvSettingsTab(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Movie,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Movie,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp),
+                        )
                         Column {
                             Text(
                                 text = stringResource(R.string.tv_back_to_movies),
@@ -1851,6 +1807,8 @@ private fun TvSwitchRow(
 @Composable
 private fun TvFiltersBottomSheet(
     filterState: TvFilterState,
+    allCount: Int,
+    categoryCounts: List<Pair<String, Int>>,
     countryCounts: List<Pair<String, Int>>,
     resultCount: Int,
     onUpdate: (TvFilterState) -> Unit,
@@ -1858,6 +1816,7 @@ private fun TvFiltersBottomSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var categoryExpanded by remember { mutableStateOf(true) }
     var countryExpanded by remember { mutableStateOf(false) }
     var sortExpanded by remember { mutableStateOf(false) }
 
@@ -1896,9 +1855,52 @@ private fun TvFiltersBottomSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(340.dp),
+                    .height(380.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                // Category section moved cleanly inside Filters sheet (flat, no card wrapper)
+                if (categoryCounts.isNotEmpty()) {
+                    item(key = "category_header") {
+                        AccordionHeader(
+                            title = "Category",
+                            value = filterState.selectedCategory,
+                            expanded = categoryExpanded,
+                            onClick = { categoryExpanded = !categoryExpanded },
+                        )
+                    }
+                    item(key = "category_body") {
+                        AnimatedVisibility(visible = categoryExpanded) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                FilterRadioRow(
+                                    label = "All",
+                                    count = allCount,
+                                    selected = filterState.selectedCategory == "All",
+                                    onClick = {
+                                        onUpdate(filterState.copy(selectedCategory = "All"))
+                                        categoryExpanded = false
+                                    },
+                                )
+                                categoryCounts.forEach { (cat, count) ->
+                                    FilterRadioRow(
+                                        label = cat,
+                                        count = count,
+                                        selected = filterState.selectedCategory.equals(cat, true),
+                                        onClick = {
+                                            onUpdate(filterState.copy(selectedCategory = cat))
+                                            categoryExpanded = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Country accordion strictly populated from actual loaded channels
                 if (countryCounts.isNotEmpty()) {
                     item(key = "country_header") {

@@ -32,12 +32,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -74,6 +72,7 @@ import com.example.R
 import com.example.data.MediaItem
 import com.example.data.SearchFuzzyMatcher
 import com.example.ui.components.ErrorStateView
+import com.example.ui.components.DelayedNetflikPlaceholder
 import com.example.ui.components.MediaGridCard
 import com.example.ui.components.NetflikCornerBadge
 import com.example.ui.components.NetflikImagePlaceholder
@@ -337,9 +336,8 @@ fun SearchScreen(
                                         contentDescription = suggestion.title,
                                         contentScale = ContentScale.Crop,
                                         loading = {
-                                            NetflikImagePlaceholder(
+                                            DelayedNetflikPlaceholder(
                                                 modifier = Modifier.fillMaxSize(),
-                                                animated = true,
                                                 logoFraction = 0.42f,
                                             )
                                         },
@@ -533,9 +531,8 @@ fun SearchScreen(
                                                         contentDescription = mood.name,
                                                         contentScale = ContentScale.Crop,
                                                         loading = {
-                                                            NetflikImagePlaceholder(
+                                                            DelayedNetflikPlaceholder(
                                                                 modifier = Modifier.fillMaxSize(),
-                                                                animated = true,
                                                                 logoFraction = 0.34f,
                                                             )
                                                         },
@@ -623,9 +620,8 @@ fun SearchScreen(
                                         contentDescription = item.title,
                                         contentScale = ContentScale.Crop,
                                         loading = {
-                                            NetflikImagePlaceholder(
+                                            DelayedNetflikPlaceholder(
                                                 modifier = Modifier.fillMaxSize(),
-                                                animated = true,
                                                 logoFraction = 0.42f,
                                             )
                                         },
@@ -700,82 +696,23 @@ fun SearchScreen(
 
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (state.isEmptyWithSuggestions) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 14.dp)
+                                .padding(bottom = 12.dp)
                                 .testTag("search_no_results_banner"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SearchOff,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = stringResource(R.string.search_no_results),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.search_no_results_sub, state.searchedQuery),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    } else if (state.usedSmartDiscovery && !state.smartLabel.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 10.dp)
-                                .testTag("search_smart_match_banner"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = stringResource(R.string.search_smart_match, state.smartLabel),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    } else if (state.usedFuzzyFallback && state.searchedQuery.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = stringResource(R.string.search_closest_match, state.searchedQuery),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                text = stringResource(R.string.search_no_results),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                            Text(
+                                text = stringResource(R.string.search_no_results_sub, state.searchedQuery),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }

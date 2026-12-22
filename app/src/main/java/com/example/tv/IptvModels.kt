@@ -54,7 +54,8 @@ data class TvFilterState(
     val multiStreamOnly: Boolean = false,
 ) {
     val activeSheetFilterCount: Int
-        get() = (if (selectedCountry != "All") 1 else 0) +
+        get() = (if (selectedCategory != "All") 1 else 0) +
+            (if (selectedCountry != "All") 1 else 0) +
             (if (sortOrder != TvSortOrder.DEFAULT) 1 else 0) +
             (if (favoritesOnly) 1 else 0) +
             (if (hdOnly) 1 else 0) +
