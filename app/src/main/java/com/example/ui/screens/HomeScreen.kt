@@ -328,14 +328,14 @@ fun HomeScreen(
                         .nestedScroll(rubberBandConnection),
                 ) {
                     // Adapt hero height & image orientation dynamically to each phone/foldable/tablet container
-                    val isPortraitHero = maxWidth < 600.dp && maxHeight >= maxWidth * 1.12f
+                    val isPortraitHero = maxWidth < 600.dp && maxHeight >= maxWidth * 1.15f
                     val heroHeight = remember(maxWidth, maxHeight, isPortraitHero) {
                         if (isPortraitHero) {
-                            val byHeight = maxHeight * 0.63f
-                            val byWidth = maxWidth * 1.38f
-                            minOf(byHeight, byWidth).coerceIn(390.dp, 580.dp)
+                            val byHeight = maxHeight * 0.62f
+                            val byWidth = maxWidth * 1.28f
+                            minOf(byHeight, byWidth).coerceIn(360.dp, 580.dp)
                         } else {
-                            (maxHeight * 0.68f).coerceIn(320.dp, 520.dp)
+                            (maxHeight * 0.66f).coerceIn(300.dp, 520.dp)
                         }
                     }
 
@@ -853,7 +853,9 @@ private fun NetflikHeroSection(
                 LaunchedEffect(pendingDotJump) {
                     val target = pendingDotJump?.second ?: return@LaunchedEffect
                     if (realCount > 1) {
-                        val delta = target - realCurrentIndex
+                        var delta = target - realCurrentIndex
+                        if (delta > realCount / 2) delta -= realCount
+                        if (delta < -realCount / 2) delta += realCount
                         if (delta != 0) {
                             runCatching {
                                 pagerState.animateScrollToPage(
@@ -894,6 +896,7 @@ private fun NetflikHeroSection(
                     if (slideItems.isNotEmpty()) {
                         HorizontalPager(
                             state = pagerState,
+                            pageSpacing = 0.dp,
                             beyondViewportPageCount = 1,
                             key = { virtualPage -> "${key}_$virtualPage" },
                             modifier = Modifier
@@ -905,18 +908,20 @@ private fun NetflikHeroSection(
                             val offset = ((pagerState.currentPage - virtualPage) + pagerState.currentPageOffsetFraction)
                                 .let(::abs)
                                 .coerceIn(0f, 1f)
-                            HeroBannerImage(
-                                item = pageItem,
-                                isPortraitHero = isPortraitHero,
+                            Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
-                                        val s = 1f + (offset * 0.02f)
-                                        scaleX = s
-                                        scaleY = s
-                                        alpha = 1f - (offset * 0.28f)
+                                        clip = true
+                                        alpha = 1f - (offset * 0.22f)
                                     },
-                            )
+                            ) {
+                                HeroBannerImage(
+                                    item = pageItem,
+                                    isPortraitHero = isPortraitHero,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                     } else {
                         Box(
@@ -1382,9 +1387,9 @@ private fun HeroBannerImage(
     var isLoading by remember(item.uniqueKey, primaryUrl) { mutableStateOf(true) }
     var allFailed by remember(item.uniqueKey, primaryUrl) { mutableStateOf(false) }
     val activeUrl = if (useFallback) secondaryUrl else (primaryUrl ?: secondaryUrl)
-    // Keep faces & top artwork visible instead of chopping heads off on narrow/short screens
+    // Balance top & bottom framing cleanly across compact, standard, and tall displays
     val heroAlignment = remember(isPortraitHero) {
-        if (isPortraitHero) BiasAlignment(0f, -0.45f) else BiasAlignment(0f, -0.35f)
+        if (isPortraitHero) BiasAlignment(0f, -0.25f) else BiasAlignment(0f, -0.20f)
     }
 
     Box(

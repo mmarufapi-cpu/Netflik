@@ -9,12 +9,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -64,7 +59,6 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -464,17 +458,6 @@ private fun TvLiveFeedTab(
         }
     }
 
-    val spinTransition = rememberInfiniteTransition(label = "tv_refresh_spin")
-    val spinDegrees by spinTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 850, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "tv_refresh_angle",
-    )
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -524,24 +507,6 @@ private fun TvLiveFeedTab(
                                 )
                             }
                         }
-                    }
-                    IconButton(
-                        onClick = onRetry,
-                        enabled = !busyRefreshing,
-                        modifier = Modifier.testTag("tv_refresh_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Refresh channels",
-                            tint = if (busyRefreshing) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.graphicsLayer {
-                                rotationZ = if (busyRefreshing) spinDegrees else 0f
-                            },
-                        )
                     }
                 }
                 Spacer(modifier = Modifier.height(14.dp))

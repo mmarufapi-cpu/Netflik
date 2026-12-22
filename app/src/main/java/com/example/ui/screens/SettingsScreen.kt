@@ -214,7 +214,7 @@ fun SettingsScreen(
         item(key = "setting_about") {
             SettingsArrowRow(
                 title = "About Netflik",
-                subtitle = "Version 1.0 · TMDB powered",
+                subtitle = "Version ${com.example.BuildConfig.VERSION_NAME} · TMDB powered",
                 onClick = { showAboutDialog = true },
                 testTag = "settings_about_row",
             )
@@ -356,7 +356,7 @@ fun SettingsScreen(
             },
             text = {
                 Text(
-                    text = "Stream movies & TV shows using your own TMDB Read Access Token with built-in multi-stream playback and ad blocking.",
+                    text = "Netflik v${com.example.BuildConfig.VERSION_NAME}\n\nStream movies & TV shows using your own TMDB Read Access Token with built-in multi-stream playback, offline downloads, and ad blocking.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

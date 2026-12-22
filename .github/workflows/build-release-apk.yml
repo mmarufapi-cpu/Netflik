@@ -123,7 +123,9 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF_NAME}"
           else
-            TAG="v1.0.${GITHUB_RUN_NUMBER}"
+            APP_VER="$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+            APP_VER="${APP_VER:-1.1}"
+            TAG="v${APP_VER}.${GITHUB_RUN_NUMBER}"
           fi
           APK_NAME="Netflik-${TAG}.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "${APK_NAME}"

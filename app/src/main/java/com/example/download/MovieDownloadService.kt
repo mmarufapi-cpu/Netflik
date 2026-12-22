@@ -8,14 +8,27 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import com.example.MainActivity
+import com.example.R
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 class MovieDownloadService : Service() {
 
     companion object {
-        const val CHANNEL_ID = "movie_downloads_channel"
+        const val CHANNEL_PROGRESS_ID = "netflik_downloads_progress"
+        const val CHANNEL_ALERTS_ID = "netflik_downloads_alerts"
         const val ACTION_START = "com.example.action.START_DOWNLOAD"
         const val ACTION_CANCEL = "com.example.action.CANCEL_DOWNLOAD"
 
@@ -30,6 +43,11 @@ class MovieDownloadService : Service() {
         const val EXTRA_HEADERS = "extra_headers"
         const val EXTRA_SUBTITLES = "extra_subtitles"
         const val EXTRA_DOWNLOAD_ID = "extra_download_id"
+        const val EXTRA_OPEN_DOWNLOADS = "extra_open_downloads"
+
+        private const val NETFLIK_RED = 0xFFE50914.toInt()
+        private const val BRAND_NAME = "Netflik"
+        private const val TMDB_THUMB_BASE = "https://image.tmdb.org/t/p/w185"
 
         fun start(
             context: Context,
@@ -75,12 +93,21 @@ class MovieDownloadService : Service() {
     }
 
     private lateinit var notificationManager: NotificationManager
+    private val imageExecutor = Executors.newSingleThreadExecutor()
+    private val posterCache = ConcurrentHashMap<String, Bitmap>()
+    private var defaultBrandIcon: Bitmap? = null
 
     override fun onCreate() {
         super.onCreate()
         HlsMovieDownloader.init(this)
         notificationManager = getSystemService(NotificationManager::class.java)
-        createChannel()
+        defaultBrandIcon = loadBrandLogoBitmap()
+        createChannels()
+    }
+
+    override fun onDestroy() {
+        imageExecutor.shutdownNow()
+        super.onDestroy()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -102,11 +129,29 @@ class MovieDownloadService : Service() {
                     ?: arrayListOf()
 
                 val notifId = (preferredVariantUrl ?: url).hashCode().let { if (it == 0) 1001 else kotlin.math.abs(it) }
-                val initialNotification = buildNotification(name, "Starting…", 0, null)
+                val cachedPoster = poster?.let { posterCache[it] } ?: defaultBrandIcon
+                val initialNotification = buildProgressNotification(
+                    title = name,
+                    text = "Preparing download…",
+                    progress = 0,
+                    downloadId = null,
+                    largeIcon = cachedPoster,
+                    notifId = notifId,
+                )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(notifId, initialNotification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
                 } else {
                     startForeground(notifId, initialNotification)
+                }
+
+                // Fetch real movie/episode poster asynchronously so notifications display artwork + Netflik theme
+                if (!poster.isNullOrBlank() && !posterCache.containsKey(poster)) {
+                    imageExecutor.execute {
+                        val bmp = fetchPosterBitmap(poster)
+                        if (bmp != null) {
+                            posterCache[poster] = bmp
+                        }
+                    }
                 }
 
                 HlsMovieDownloader.startDownload(
@@ -122,6 +167,7 @@ class MovieDownloadService : Service() {
                     preferredVariantUrl = preferredVariantUrl,
                     subtitles = subtitles,
                 ) { entry ->
+                    val artwork = (entry.posterPath ?: poster)?.let { posterCache[it] } ?: defaultBrandIcon
                     when (entry.status) {
                         DownloadStatus.DOWNLOADING -> {
                             val text = buildString {
@@ -130,23 +176,46 @@ class MovieDownloadService : Service() {
                             }
                             notifySafe(
                                 notifId,
-                                buildNotification(entry.name, text, entry.progress, entry.id),
+                                buildProgressNotification(
+                                    title = entry.name,
+                                    text = text,
+                                    progress = entry.progress,
+                                    downloadId = entry.id,
+                                    largeIcon = artwork,
+                                    notifId = notifId,
+                                ),
                             )
                         }
                         DownloadStatus.COMPLETED -> {
+                            val alertId = notifId + 1
+                            notificationManager.cancel(notifId)
                             notifySafe(
-                                notifId,
-                                buildFinishedNotification(entry.name, "Saved (${entry.size})", isSuccess = true),
+                                alertId,
+                                buildFinishedNotification(
+                                    title = entry.name,
+                                    text = "Download complete • Saved offline (${entry.size})",
+                                    isSuccess = true,
+                                    largeIcon = artwork,
+                                    notifId = alertId,
+                                ),
                             )
-                            stopForeground(STOP_FOREGROUND_DETACH)
+                            stopForeground(STOP_FOREGROUND_REMOVE)
                             stopSelf(startId)
                         }
                         DownloadStatus.ERROR -> {
+                            val alertId = notifId + 1
+                            notificationManager.cancel(notifId)
                             notifySafe(
-                                notifId,
-                                buildFinishedNotification(entry.name, "Failed: ${entry.lastMessage}", isSuccess = false),
+                                alertId,
+                                buildFinishedNotification(
+                                    title = entry.name,
+                                    text = "Download failed: ${entry.lastMessage}",
+                                    isSuccess = false,
+                                    largeIcon = artwork,
+                                    notifId = alertId,
+                                ),
                             )
-                            stopForeground(STOP_FOREGROUND_DETACH)
+                            stopForeground(STOP_FOREGROUND_REMOVE)
                             stopSelf(startId)
                         }
                     }
@@ -164,6 +233,19 @@ class MovieDownloadService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun openLibraryPendingIntent(requestCode: Int): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_DOWNLOADS, true)
+        }
+        return PendingIntent.getActivity(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     private fun notifySafe(id: Int, notification: Notification) {
         try {
             notificationManager.notify(id, notification)
@@ -171,18 +253,26 @@ class MovieDownloadService : Service() {
         }
     }
 
-    private fun buildNotification(
+    private fun buildProgressNotification(
         title: String,
         text: String,
         progress: Int,
         downloadId: String?,
+        largeIcon: Bitmap?,
+        notifId: Int,
     ): Notification {
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+        val builder = NotificationCompat.Builder(this, CHANNEL_PROGRESS_ID)
+            .setSmallIcon(R.drawable.ic_stat_netflik)
+            .setColor(NETFLIK_RED)
+            .setSubText(BRAND_NAME)
             .setContentTitle(title)
             .setContentText(text)
+            .setLargeIcon(largeIcon)
+            .setContentIntent(openLibraryPendingIntent(notifId))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setProgress(100, progress, progress == 0)
 
         if (downloadId != null) {
@@ -205,28 +295,106 @@ class MovieDownloadService : Service() {
         title: String,
         text: String,
         isSuccess: Boolean,
+        largeIcon: Bitmap?,
+        notifId: Int,
     ): Notification {
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(
-                if (isSuccess) android.R.drawable.stat_sys_download_done
-                else android.R.drawable.stat_notify_error
-            )
+        return NotificationCompat.Builder(this, CHANNEL_ALERTS_ID)
+            .setSmallIcon(R.drawable.ic_stat_netflik)
+            .setColor(NETFLIK_RED)
+            .setSubText(if (isSuccess) "$BRAND_NAME • Downloaded" else "$BRAND_NAME • Error")
             .setContentTitle(title)
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setLargeIcon(largeIcon)
+            .setContentIntent(openLibraryPendingIntent(notifId))
+            .setCategory(
+                if (isSuccess) NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_ERROR
+            )
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .build()
     }
 
-    private fun createChannel() {
+    private fun loadBrandLogoBitmap(): Bitmap? = runCatching {
+        val raw = BitmapFactory.decodeResource(resources, R.drawable.logo_netflik_n) ?: return@runCatching null
+        val size = 192
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = 0xFF111115.toInt()
+        val rect = RectF(0f, 0f, size.toFloat(), size.toFloat())
+        canvas.drawRoundRect(rect, 38f, 38f, paint)
+        val pad = 30f
+        val dst = RectF(pad, pad, size - pad, size - pad)
+        canvas.drawBitmap(raw, null, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        if (!raw.isRecycled) raw.recycle()
+        out
+    }.getOrNull()
+
+    private fun fetchPosterBitmap(posterPath: String): Bitmap? = runCatching {
+        val fullUrl = when {
+            posterPath.startsWith("http://", true) || posterPath.startsWith("https://", true) -> posterPath
+            posterPath.startsWith("/") -> "$TMDB_THUMB_BASE$posterPath"
+            else -> "$TMDB_THUMB_BASE/$posterPath"
+        }
+        val conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5000
+            readTimeout = 6000
+            doInput = true
+        }
+        try {
+            conn.connect()
+            if (conn.responseCode !in 200..299) return@runCatching null
+            val raw = conn.inputStream.use { BitmapFactory.decodeStream(it) } ?: return@runCatching null
+            cropCenterSquareRounded(raw, 192, 24f)
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
+
+    private fun cropCenterSquareRounded(src: Bitmap, targetSize: Int, cornerRadius: Float): Bitmap {
+        val side = minOf(src.width, src.height)
+        val left = (src.width - side) / 2
+        val top = (src.height - side) / 2
+        val out = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val path = android.graphics.Path().apply {
+            addRoundRect(RectF(0f, 0f, targetSize.toFloat(), targetSize.toFloat()), cornerRadius, cornerRadius, android.graphics.Path.Direction.CW)
+        }
+        canvas.clipPath(path)
+        canvas.drawBitmap(
+            src,
+            Rect(left, top, left + side, top + side),
+            RectF(0f, 0f, targetSize.toFloat(), targetSize.toFloat()),
+            paint,
+        )
+        if (!src.isRecycled) src.recycle()
+        return out
+    }
+
+    private fun createChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Movie Downloads",
+            val progressChannel = NotificationChannel(
+                CHANNEL_PROGRESS_ID,
+                "Netflik Download Progress",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Shows download progress, completion, and failure alerts."
+                description = "Shows active movie and episode download progress."
+                setShowBadge(false)
             }
-            notificationManager.createNotificationChannel(channel)
+            val alertChannel = NotificationChannel(
+                CHANNEL_ALERTS_ID,
+                "Netflik Download Alerts",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "Notifies when a movie or episode finishes downloading or fails."
+                enableLights(true)
+                lightColor = NETFLIK_RED
+            }
+            notificationManager.createNotificationChannel(progressChannel)
+            notificationManager.createNotificationChannel(alertChannel)
         }
     }
 

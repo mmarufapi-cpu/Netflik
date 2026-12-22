@@ -104,11 +104,16 @@ private fun parseShareDeepLink(intent: Intent?): SharedDeepLink? {
 
 class MainActivity : ComponentActivity() {
     private val pendingDeepLinkState = mutableStateOf<SharedDeepLink?>(null)
+    private val pendingOpenDownloadsState = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         pendingDeepLinkState.value = parseShareDeepLink(intent)
+        pendingOpenDownloadsState.value = intent?.getBooleanExtra(
+            com.example.download.MovieDownloadService.EXTRA_OPEN_DOWNLOADS,
+            false,
+        ) == true
         setContent {
             val viewModel: MainViewModel = viewModel()
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -119,11 +124,14 @@ class MainActivity : ComponentActivity() {
                 else -> true
             }
             val deepLink by pendingDeepLinkState
+            val openDownloads by pendingOpenDownloadsState
             StreambertTheme(darkTheme = resolvedDarkTheme) {
                 NetflikApp(
                     viewModel = viewModel,
                     pendingDeepLink = deepLink,
                     onConsumeDeepLink = { pendingDeepLinkState.value = null },
+                    pendingOpenDownloads = openDownloads,
+                    onConsumeOpenDownloads = { pendingOpenDownloadsState.value = false },
                 )
             }
         }
@@ -133,6 +141,9 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         parseShareDeepLink(intent)?.let { pendingDeepLinkState.value = it }
+        if (intent.getBooleanExtra(com.example.download.MovieDownloadService.EXTRA_OPEN_DOWNLOADS, false)) {
+            pendingOpenDownloadsState.value = true
+        }
     }
 }
 
@@ -155,6 +166,8 @@ private fun NetflikApp(
     viewModel: MainViewModel = viewModel(),
     pendingDeepLink: SharedDeepLink? = null,
     onConsumeDeepLink: () -> Unit = {},
+    pendingOpenDownloads: Boolean = false,
+    onConsumeOpenDownloads: () -> Unit = {},
 ) {
     val startupReady by viewModel.startupReady.collectAsStateWithLifecycle()
     val lastAppMode by viewModel.lastAppMode.collectAsStateWithLifecycle()
@@ -203,8 +216,8 @@ private fun NetflikApp(
     val isSavingToken by viewModel.isSavingToken.collectAsStateWithLifecycle()
     val tokenError by viewModel.tokenError.collectAsStateWithLifecycle()
 
-    LaunchedEffect(startupReady, lastAppMode, pendingDeepLink) {
-        if (startupReady && !modeInitialized && pendingDeepLink == null) {
+    LaunchedEffect(startupReady, lastAppMode, pendingDeepLink, pendingOpenDownloads) {
+        if (startupReady && !modeInitialized && pendingDeepLink == null && !pendingOpenDownloads) {
             isTvMode = (lastAppMode == "tv")
             modeInitialized = true
         }
@@ -222,6 +235,15 @@ private fun NetflikApp(
             modeInitialized = true
             viewModel.openFromDeepLink(pendingDeepLink.mediaType, pendingDeepLink.tmdbId)
             onConsumeDeepLink()
+        }
+    }
+
+    LaunchedEffect(pendingOpenDownloads, startupReady) {
+        if (startupReady && pendingOpenDownloads) {
+            isTvMode = false
+            modeInitialized = true
+            viewModel.selectTab(MainTab.WATCHLIST)
+            onConsumeOpenDownloads()
         }
     }
 
