@@ -55,10 +55,10 @@ jobs:
 
           # Accept licenses without failing on SIGPIPE from `yes`
           set +o pipefail
-          yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
+          yes | "${SDKMANAGER}" --sdk_root="${SDK_DIR}" --licenses >/dev/null 2>&1 || true
           set -o pipefail
 
-          "${SDKMANAGER}" --install \
+          "${SDKMANAGER}" --sdk_root="${SDK_DIR}" --install \
             "platform-tools" \
             "platforms;android-37.0" \
             "build-tools;37.0.0"
@@ -90,14 +90,20 @@ jobs:
         env:
           TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
         run: |
-          CLEAN_TOKEN="$(printf '%s' "${TMDB_READ_TOKEN:-}" | tr -d '\r\n ')"
-          if [ ! -f .env ]; then
+          CLEAN_TOKEN="$(printf '%s' "${TMDB_READ_TOKEN:-}" | sed 's/^[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]*//' | sed "s/'//g" | tr -d '\r\n "\\')"
+          if [ -n "${CLEAN_TOKEN}" ]; then
             printf 'TMDB_READ_TOKEN=%s\n' "${CLEAN_TOKEN}" > .env
+            echo "TMDB_READ_TOKEN secret configured in .env."
+          else
+            # Never write an empty `TMDB_READ_TOKEN=` line because secrets-gradle-plugin
+            # generates invalid Java: `public static final String TMDB_READ_TOKEN = ;`
+            rm -f .env
+            echo "TMDB_READ_TOKEN secret not set; falling back to .env.example placeholder."
           fi
 
       - name: Build APK
         env:
-          GRADLE_OPTS: "-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+          GRADLE_OPTS: "-Xmx256m -Dfile.encoding=UTF-8"
         run: |
           free -h || true
           df -h || true
