@@ -62,6 +62,7 @@ class DownloadStore(context: Context) {
         put("status", status.name.lowercase())
         put("progress", progress)
         put("speed", speed)
+        put("eta", eta)
         put("size", size)
         put("totalFragments", totalFragments)
         put("completedFragments", completedFragments)
@@ -112,6 +113,7 @@ class DownloadStore(context: Context) {
             },
             progress = optInt("progress", 0),
             speed = optString("speed", ""),
+            eta = optString("eta", ""),
             size = optString("size", ""),
             totalFragments = optInt("totalFragments", 0),
             completedFragments = optInt("completedFragments", 0),

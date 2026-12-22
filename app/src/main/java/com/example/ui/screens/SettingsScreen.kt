@@ -1,7 +1,14 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -81,12 +88,28 @@ fun SettingsScreen(
     onSelectDefaultSource: (String) -> Unit,
     onClearRecentSearches: () -> Unit,
     onOpenTvMode: () -> Unit = {},
+    remindersEnabled: Boolean = true,
+    onToggleReminders: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     var showSourcePicker by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
+
+    val reminderPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            onToggleReminders(true)
+        } else {
+            Toast.makeText(
+                context,
+                context.getString(R.string.reminders_permission_denied),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
 
     val tokenStatusSub = when {
         customTokenSaved -> stringResource(R.string.token_status_saved)
@@ -181,6 +204,29 @@ fun SettingsScreen(
                 checked = autoplayNext,
                 onCheckedChange = onToggleAutoplay,
                 testTag = "settings_autoplay_row",
+            )
+        }
+
+        item(key = "setting_reminders") {
+            SettingsSwitchRow(
+                title = stringResource(R.string.settings_reminders_title),
+                subtitle = stringResource(R.string.settings_reminders_sub),
+                checked = remindersEnabled,
+                onCheckedChange = { wantOn ->
+                    if (!wantOn) {
+                        onToggleReminders(false)
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (granted) onToggleReminders(true)
+                        else reminderPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        onToggleReminders(true)
+                    }
+                },
+                testTag = "settings_reminders_row",
             )
         }
 

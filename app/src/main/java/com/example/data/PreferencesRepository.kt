@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -38,6 +39,10 @@ class PreferencesRepository(private val context: Context) {
         val KEY_TV_AUTO_SWITCH = booleanPreferencesKey("tv_auto_switch")
         val KEY_PREFERRED_AUDIO_LANG = stringPreferencesKey("preferred_audio_lang")
         val KEY_PREFERRED_SUBTITLE_LANG = stringPreferencesKey("preferred_subtitle_lang")
+        val KEY_ENGAGEMENT_REMINDERS = booleanPreferencesKey("engagement_reminders_enabled")
+        val KEY_LAST_APP_OPEN_MS = longPreferencesKey("last_app_open_ms")
+        val KEY_LAST_REMINDER_INDEX = intPreferencesKey("last_reminder_index")
+        val KEY_NOTIF_PROMPT_SHOWN = booleanPreferencesKey("notif_prompt_shown")
         const val MAX_HISTORY = 15
         const val MAX_SEARCHES = 8
     }
@@ -109,6 +114,46 @@ class PreferencesRepository(private val context: Context) {
 
     val preferredSubtitleLang: Flow<String> = safeData.map { prefs ->
         prefs[KEY_PREFERRED_SUBTITLE_LANG] ?: "off"
+    }
+
+    val engagementRemindersEnabled: Flow<Boolean> = safeData.map { prefs ->
+        prefs[KEY_ENGAGEMENT_REMINDERS] ?: true
+    }
+
+    val lastAppOpenMs: Flow<Long> = safeData.map { prefs ->
+        prefs[KEY_LAST_APP_OPEN_MS] ?: 0L
+    }
+
+    val lastReminderIndex: Flow<Int> = safeData.map { prefs ->
+        prefs[KEY_LAST_REMINDER_INDEX] ?: -1
+    }
+
+    val notificationPromptShown: Flow<Boolean> = safeData.map { prefs ->
+        prefs[KEY_NOTIF_PROMPT_SHOWN] ?: false
+    }
+
+    suspend fun setEngagementRemindersEnabled(enabled: Boolean) {
+        context.streambertDataStore.edit { prefs ->
+            prefs[KEY_ENGAGEMENT_REMINDERS] = enabled
+        }
+    }
+
+    suspend fun recordAppOpen(nowMs: Long = System.currentTimeMillis()) {
+        context.streambertDataStore.edit { prefs ->
+            prefs[KEY_LAST_APP_OPEN_MS] = nowMs
+        }
+    }
+
+    suspend fun setLastReminderIndex(index: Int) {
+        context.streambertDataStore.edit { prefs ->
+            prefs[KEY_LAST_REMINDER_INDEX] = index
+        }
+    }
+
+    suspend fun markNotificationPromptShown() {
+        context.streambertDataStore.edit { prefs ->
+            prefs[KEY_NOTIF_PROMPT_SHOWN] = true
+        }
     }
 
     suspend fun setAutoplayNext(enabled: Boolean) {

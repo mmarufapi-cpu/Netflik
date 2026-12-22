@@ -177,10 +177,11 @@ class MovieDownloadService : Service() {
                     val artwork = (entry.posterPath ?: poster)?.let { posterCache[it] } ?: defaultBrandIcon
                     when (entry.status) {
                         DownloadStatus.DOWNLOADING -> {
-                            val text = buildString {
-                                append(entry.lastMessage)
-                                if (entry.speed.isNotBlank()) append(" • ${entry.speed}")
-                            }
+                            val text = buildList {
+                                add("${entry.progress}%")
+                                if (entry.speed.isNotBlank()) add(entry.speed)
+                                if (entry.eta.isNotBlank()) add(entry.eta)
+                            }.joinToString(" • ")
                             notifySafe(
                                 notifId,
                                 buildProgressNotification(

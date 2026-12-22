@@ -1,11 +1,17 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -105,15 +111,13 @@ private fun parseShareDeepLink(intent: Intent?): SharedDeepLink? {
 class MainActivity : ComponentActivity() {
     private val pendingDeepLinkState = mutableStateOf<SharedDeepLink?>(null)
     private val pendingOpenDownloadsState = mutableStateOf(false)
+    private val pendingOpenTvState = mutableStateOf(false)
+    private val pendingOpenHomeState = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        pendingDeepLinkState.value = parseShareDeepLink(intent)
-        pendingOpenDownloadsState.value = intent?.getBooleanExtra(
-            com.example.download.MovieDownloadService.EXTRA_OPEN_DOWNLOADS,
-            false,
-        ) == true
+        consumeIntentExtras(intent)
         setContent {
             val viewModel: MainViewModel = viewModel()
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -125,6 +129,8 @@ class MainActivity : ComponentActivity() {
             }
             val deepLink by pendingDeepLinkState
             val openDownloads by pendingOpenDownloadsState
+            val openTv by pendingOpenTvState
+            val openHome by pendingOpenHomeState
             StreambertTheme(darkTheme = resolvedDarkTheme) {
                 NetflikApp(
                     viewModel = viewModel,
@@ -132,6 +138,10 @@ class MainActivity : ComponentActivity() {
                     onConsumeDeepLink = { pendingDeepLinkState.value = null },
                     pendingOpenDownloads = openDownloads,
                     onConsumeOpenDownloads = { pendingOpenDownloadsState.value = false },
+                    pendingOpenTv = openTv,
+                    onConsumeOpenTv = { pendingOpenTvState.value = false },
+                    pendingOpenHome = openHome,
+                    onConsumeOpenHome = { pendingOpenHomeState.value = false },
                 )
             }
         }
@@ -140,9 +150,19 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        consumeIntentExtras(intent)
+    }
+
+    private fun consumeIntentExtras(intent: Intent?) {
         parseShareDeepLink(intent)?.let { pendingDeepLinkState.value = it }
-        if (intent.getBooleanExtra(com.example.download.MovieDownloadService.EXTRA_OPEN_DOWNLOADS, false)) {
+        if (intent?.getBooleanExtra(com.example.download.MovieDownloadService.EXTRA_OPEN_DOWNLOADS, false) == true) {
             pendingOpenDownloadsState.value = true
+        }
+        if (intent?.getBooleanExtra(com.example.notifications.EngagementReminderReceiver.EXTRA_OPEN_TV_MODE, false) == true) {
+            pendingOpenTvState.value = true
+        }
+        if (intent?.getBooleanExtra(com.example.notifications.EngagementReminderReceiver.EXTRA_OPEN_HOME, false) == true) {
+            pendingOpenHomeState.value = true
         }
     }
 }
@@ -168,6 +188,10 @@ private fun NetflikApp(
     onConsumeDeepLink: () -> Unit = {},
     pendingOpenDownloads: Boolean = false,
     onConsumeOpenDownloads: () -> Unit = {},
+    pendingOpenTv: Boolean = false,
+    onConsumeOpenTv: () -> Unit = {},
+    pendingOpenHome: Boolean = false,
+    onConsumeOpenHome: () -> Unit = {},
 ) {
     val startupReady by viewModel.startupReady.collectAsStateWithLifecycle()
     val lastAppMode by viewModel.lastAppMode.collectAsStateWithLifecycle()
@@ -218,9 +242,43 @@ private fun NetflikApp(
     val showTokenDialog by viewModel.showTokenDialog.collectAsStateWithLifecycle()
     val isSavingToken by viewModel.isSavingToken.collectAsStateWithLifecycle()
     val tokenError by viewModel.tokenError.collectAsStateWithLifecycle()
+    val remindersEnabled by viewModel.remindersEnabled.collectAsStateWithLifecycle()
+    val notificationPromptShown by viewModel.notificationPromptShown.collectAsStateWithLifecycle()
+    val appContext = androidx.compose.ui.platform.LocalContext.current
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        viewModel.markNotificationPromptShown()
+    }
 
-    LaunchedEffect(startupReady, lastAppMode, pendingDeepLink, pendingOpenDownloads) {
-        if (startupReady && !modeInitialized && pendingDeepLink == null && !pendingOpenDownloads) {
+    // Track last open time and schedule daily gentle engagement reminders
+    LaunchedEffect(startupReady) {
+        if (startupReady) {
+            viewModel.recordAppOpen()
+        }
+    }
+
+    // Ask notification permission once politely after splash finishes on Android 13+
+    LaunchedEffect(showSplash, startupReady, notificationPromptShown, remindersEnabled) {
+        if (!showSplash && startupReady && remindersEnabled && !notificationPromptShown &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) {
+            val granted = ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                viewModel.markNotificationPromptShown()
+            } else {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    LaunchedEffect(startupReady, lastAppMode, pendingDeepLink, pendingOpenDownloads, pendingOpenTv, pendingOpenHome) {
+        if (startupReady && !modeInitialized && pendingDeepLink == null &&
+            !pendingOpenDownloads && !pendingOpenTv && !pendingOpenHome
+        ) {
             isTvMode = (lastAppMode == "tv")
             modeInitialized = true
         }
@@ -247,6 +305,26 @@ private fun NetflikApp(
             modeInitialized = true
             viewModel.selectTab(MainTab.WATCHLIST)
             onConsumeOpenDownloads()
+        }
+    }
+
+    LaunchedEffect(pendingOpenTv, startupReady) {
+        if (startupReady && pendingOpenTv) {
+            isTvMode = true
+            modeInitialized = true
+            viewModel.setLastAppMode("tv")
+            viewModel.loadTvChannels()
+            onConsumeOpenTv()
+        }
+    }
+
+    LaunchedEffect(pendingOpenHome, startupReady) {
+        if (startupReady && pendingOpenHome) {
+            isTvMode = false
+            modeInitialized = true
+            viewModel.setLastAppMode("movie")
+            viewModel.returnToMovieHome()
+            onConsumeOpenHome()
         }
     }
 
@@ -381,6 +459,8 @@ private fun NetflikApp(
                             onSelectDefaultSource = viewModel::setDefaultSource,
                             onClearRecentSearches = viewModel::clearRecentSearches,
                             onOpenTvMode = { modeTransitionTargetTv = true },
+                            remindersEnabled = remindersEnabled,
+                            onToggleReminders = viewModel::setRemindersEnabled,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -597,7 +677,11 @@ private fun NetflikApp(
                 onToggleFavorite = viewModel::toggleTvFavorite,
                 onToggleAutoSwitch = viewModel::setTvAutoSwitch,
                 onSelectThemeMode = viewModel::setThemeMode,
-                onExitTvMode = { modeTransitionTargetTv = false },
+                onExitTvMode = {
+                    viewModel.returnToMovieHome()
+                    navState.reset()
+                    modeTransitionTargetTv = false
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         }

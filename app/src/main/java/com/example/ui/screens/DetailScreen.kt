@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
@@ -456,7 +457,18 @@ fun DetailScreen(
 
                         Spacer(modifier = Modifier.height(2.dp))
 
-                        // Action row: Play (brand red pill) + My list (outlined pill)
+                        // Action row: Play + My list + clean icon-only Download button
+                        val targetSeason = if (item.isMovie) null else state.selectedSeason
+                        val targetEpisode = if (item.isMovie) null else (state.episodes.firstOrNull()?.episodeNumber ?: 1)
+                        val matchingDownload = remember(downloads, item.id, item.mediaType, targetSeason, targetEpisode) {
+                            downloads.firstOrNull { d ->
+                                d.tmdbId == item.id.toString() &&
+                                    d.mediaType == item.mediaType &&
+                                    d.season == targetSeason &&
+                                    d.episode == targetEpisode
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -480,7 +492,7 @@ fun DetailScreen(
                                 ),
                                 contentPadding = PaddingValues(vertical = 14.dp),
                                 modifier = Modifier
-                                    .weight(1.35f)
+                                    .weight(1.2f)
                                     .height(50.dp)
                                     .testTag("detail_watch_button"),
                             ) {
@@ -501,17 +513,18 @@ fun DetailScreen(
                                 onClick = { onToggleSave(item) },
                                 shape = RoundedCornerShape(25.dp),
                                 border = BorderStroke(
-                                    1.5.dp,
-                                    if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                    1.25.dp,
+                                    if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
                                 ),
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     containerColor = if (isSaved) {
-                                        MaterialTheme.colorScheme.primaryContainer
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                                     } else {
                                         Color.Transparent
                                     },
                                     contentColor = MaterialTheme.colorScheme.onBackground,
                                 ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(50.dp)
@@ -531,6 +544,7 @@ fun DetailScreen(
                                 Text(
                                     text = stringResource(if (isSaved) R.string.action_saved else R.string.action_save),
                                     style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
                                     color = if (isSaved) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
@@ -538,33 +552,28 @@ fun DetailScreen(
                                     },
                                 )
                             }
+
+                            DetailDownloadIconButton(
+                                matchingDownload = matchingDownload,
+                                isResolving = isResolvingDownload,
+                                onDownloadClick = {
+                                    triggerDownload(
+                                        targetItem = item,
+                                        imdbId = detail.imdbId,
+                                        season = targetSeason,
+                                        episode = targetEpisode,
+                                    )
+                                },
+                                onCancelClick = { id -> onCancelDownload(id) },
+                                onPlayOfflineClick = { entry -> onPlayOffline(entry) },
+                            )
                         }
 
-                        // Download button placed directly below the Play + My list row
-                        val targetSeason = if (item.isMovie) null else state.selectedSeason
-                        val targetEpisode = if (item.isMovie) null else (state.episodes.firstOrNull()?.episodeNumber ?: 1)
-                        val matchingDownload = remember(downloads, item.id, item.mediaType, targetSeason, targetEpisode) {
-                            downloads.firstOrNull { d ->
-                                d.tmdbId == item.id.toString() &&
-                                    d.mediaType == item.mediaType &&
-                                    d.season == targetSeason &&
-                                    d.episode == targetEpisode
-                            }
-                        }
-                        DetailDownloadControl(
+                        // Quiet, borderless progress line shown ONLY while resolving or actively downloading
+                        DetailDownloadProgressStrip(
                             matchingDownload = matchingDownload,
                             isResolving = isResolvingDownload,
                             resolvingStatus = resolvingStatus,
-                            onDownloadClick = {
-                                triggerDownload(
-                                    targetItem = item,
-                                    imdbId = detail.imdbId,
-                                    season = targetSeason,
-                                    episode = targetEpisode,
-                                )
-                            },
-                            onCancelClick = { id -> onCancelDownload(id) },
-                            onPlayOfflineClick = { entry -> onPlayOffline(entry) },
                         )
 
                         if (item.overview.isNotBlank()) {
@@ -959,166 +968,160 @@ fun DetailScreen(
 }
 
 @Composable
-private fun DetailDownloadControl(
+private fun DetailDownloadIconButton(
     matchingDownload: DownloadEntry?,
     isResolving: Boolean,
-    resolvingStatus: String,
     onDownloadClick: () -> Unit,
     onCancelClick: (String) -> Unit,
     onPlayOfflineClick: (DownloadEntry) -> Unit,
 ) {
-    when {
-        isResolving -> {
-            OutlinedButton(
-                onClick = {},
-                enabled = false,
-                shape = RoundedCornerShape(25.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("detail_download_resolving"),
-            ) {
-                CircularProgressIndicator(
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = resolvingStatus.ifBlank { stringResource(R.string.download_preparing) },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-        }
-        matchingDownload?.status == DownloadStatus.DOWNLOADING -> {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("detail_download_progress_card"),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.action_downloading, matchingDownload.progress),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            val subText = listOfNotNull(
-                                matchingDownload.lastMessage.takeIf { it.isNotBlank() },
-                                matchingDownload.speed.takeIf { it.isNotBlank() },
-                            ).joinToString(" • ")
-                            if (subText.isNotEmpty()) {
-                                Text(
-                                    text = subText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { onCancelClick(matchingDownload.id) },
-                            modifier = Modifier.testTag("detail_download_cancel"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.action_cancel_download),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    LinearProgressIndicator(
-                        progress = { (matchingDownload.progress / 100f).coerceIn(0f, 1f) },
+    val status = matchingDownload?.status
+    val containerColor = when {
+        status == DownloadStatus.COMPLETED -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        status == DownloadStatus.ERROR -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val clickAction: () -> Unit = when {
+        isResolving -> ({})
+        status == DownloadStatus.DOWNLOADING && matchingDownload != null -> ({ onCancelClick(matchingDownload.id) })
+        status == DownloadStatus.COMPLETED && matchingDownload != null -> ({ onPlayOfflineClick(matchingDownload) })
+        else -> onDownloadClick
+    }
+    val cdText = when {
+        isResolving -> stringResource(R.string.download_preparing)
+        status == DownloadStatus.DOWNLOADING -> stringResource(R.string.action_cancel_download)
+        status == DownloadStatus.COMPLETED -> stringResource(R.string.action_downloaded_play)
+        status == DownloadStatus.ERROR -> stringResource(R.string.action_retry_download)
+        else -> stringResource(R.string.action_download)
+    }
+    val tag = when {
+        isResolving -> "detail_download_resolving"
+        status == DownloadStatus.DOWNLOADING -> "detail_download_cancel"
+        status == DownloadStatus.COMPLETED -> "detail_download_play_offline"
+        else -> "detail_download_button"
+    }
+
+    Surface(
+        onClick = clickAction,
+        enabled = !isResolving,
+        shape = CircleShape,
+        color = containerColor,
+        modifier = Modifier
+            .size(50.dp)
+            .testTag(tag),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            when {
+                isResolving -> {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
                         color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp)),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                status == DownloadStatus.DOWNLOADING && matchingDownload != null -> {
+                    CircularProgressIndicator(
+                        progress = { (matchingDownload.progress / 100f).coerceIn(0.06f, 1f) },
+                        strokeWidth = 2.4.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.size(34.dp),
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = cdText,
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                status == DownloadStatus.COMPLETED -> {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = cdText,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                status == DownloadStatus.ERROR -> {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = cdText,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                else -> {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = cdText,
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(22.dp),
                     )
                 }
             }
         }
-        matchingDownload?.status == DownloadStatus.COMPLETED -> {
-            OutlinedButton(
-                onClick = { onPlayOfflineClick(matchingDownload) },
-                shape = RoundedCornerShape(25.dp),
-                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                    contentColor = MaterialTheme.colorScheme.primary,
-                ),
+    }
+}
+
+@Composable
+private fun DetailDownloadProgressStrip(
+    matchingDownload: DownloadEntry?,
+    isResolving: Boolean,
+    resolvingStatus: String,
+) {
+    when {
+        isResolving -> {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("detail_download_play_offline"),
+                    .padding(top = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (matchingDownload.size.isNotBlank()) {
-                        "${stringResource(R.string.action_downloaded_play)} (${matchingDownload.size})"
-                    } else {
-                        stringResource(R.string.action_downloaded_play)
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    text = resolvingStatus.ifBlank { stringResource(R.string.download_preparing) },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                LinearProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                )
             }
         }
-        else -> {
-            OutlinedButton(
-                onClick = onDownloadClick,
-                shape = RoundedCornerShape(25.dp),
-                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.45f),
-                    contentColor = MaterialTheme.colorScheme.onBackground,
-                ),
+        matchingDownload?.status == DownloadStatus.DOWNLOADING -> {
+            val meta = listOfNotNull(
+                "${matchingDownload.progress}%",
+                matchingDownload.speed.takeIf { it.isNotBlank() },
+                matchingDownload.eta.takeIf { it.isNotBlank() },
+            ).joinToString("  •  ")
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("detail_download_button"),
+                    .padding(top = 2.dp)
+                    .testTag("detail_download_progress_card"),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Download,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.size(19.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (matchingDownload?.status == DownloadStatus.ERROR) {
-                        stringResource(R.string.action_retry_download)
-                    } else {
-                        stringResource(R.string.action_download)
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    text = meta,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                LinearProgressIndicator(
+                    progress = { (matchingDownload.progress / 100f).coerceIn(0f, 1f) },
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                        .clip(RoundedCornerShape(2.dp)),
                 )
             }
         }
@@ -1351,7 +1354,10 @@ private fun EpisodeRowItem(
                 )
                 val epMeta = when {
                     downloadEntry?.status == DownloadStatus.DOWNLOADING ->
-                        "Downloading ${downloadEntry.progress}%"
+                        listOfNotNull(
+                            "Downloading ${downloadEntry.progress}%",
+                            downloadEntry.eta.takeIf { it.isNotBlank() },
+                        ).joinToString(" • ")
                     downloadEntry?.status == DownloadStatus.COMPLETED ->
                         "Downloaded • ${downloadEntry.size}"
                     episode.runtime != null -> "${episode.runtime}m"

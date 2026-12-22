@@ -213,6 +213,7 @@ object HlsMovieDownloader {
                         status = DownloadStatus.COMPLETED,
                         progress = 100,
                         speed = "",
+                        eta = "",
                         size = sizeText,
                         filePath = outputFile.absolutePath,
                         completedAt = System.currentTimeMillis(),
@@ -231,6 +232,7 @@ object HlsMovieDownloader {
                     it.copy(
                         status = DownloadStatus.ERROR,
                         speed = "",
+                        eta = "",
                         completedAt = System.currentTimeMillis(),
                         lastMessage = e.message ?: "Download failed",
                     )
@@ -325,11 +327,16 @@ object HlsMovieDownloader {
                             val pct = if (totalBytes > 0) {
                                 ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99)
                             } else 0
+                            val etaText = if (totalBytes > 0 && speedBps > 0 && elapsedSec >= 1.0) {
+                                val remainingBytes = (totalBytes - downloaded).coerceAtLeast(0L)
+                                formatEta(remainingBytes / speedBps)
+                            } else ""
                             updateEntry(id, onProgress) {
                                 it.copy(
                                     progress = pct,
                                     size = if (totalBytes > 0) formatBytes(totalBytes) else formatBytes(downloaded),
                                     speed = "${formatBytes(speedBps)}/s",
+                                    eta = etaText,
                                     lastMessage = if (totalBytes > 0) {
                                         "$pct% of ${formatBytes(totalBytes)}"
                                     } else {
@@ -433,6 +440,11 @@ object HlsMovieDownloader {
                     val elapsedSec = ((now - startTime) / 1000.0).coerceAtLeast(0.1)
                     val speedBps = (totalBytesDownloaded / elapsedSec).toLong()
                     val pct = ((completed * 100) / total).coerceIn(0, 99)
+                    val remainingFrags = (total - completed).coerceAtLeast(0)
+                    val etaText = if (completed >= 2 && remainingFrags > 0 && elapsedSec >= 1.0) {
+                        val avgSecPerFrag = elapsedSec / completed
+                        formatEta((remainingFrags * avgSecPerFrag).toLong())
+                    } else ""
                     updateEntry(id, onProgress) {
                         it.copy(
                             progress = pct,
@@ -440,6 +452,7 @@ object HlsMovieDownloader {
                             totalFragments = total,
                             size = formatBytes(totalBytesDownloaded),
                             speed = "${formatBytes(speedBps)}/s",
+                            eta = etaText,
                             lastMessage = "Fragment $completed / $total",
                         )
                     }
@@ -661,6 +674,24 @@ object HlsMovieDownloader {
             bytes >= 1_000_000L -> String.format("%.1f MB", bytes / 1_000_000.0)
             bytes >= 1_000L -> String.format("%.1f KB", bytes / 1_000.0)
             else -> "$bytes B"
+        }
+    }
+
+    private fun formatEta(seconds: Long): String {
+        val safe = seconds.coerceAtLeast(1L)
+        return when {
+            safe < 60L -> "~${safe}s left"
+            safe < 600L -> {
+                val mins = safe / 60L
+                val secs = safe % 60L
+                if (secs > 0L) "~${mins}m ${secs}s left" else "~${mins}m left"
+            }
+            safe < 3600L -> "~${safe / 60L}m left"
+            else -> {
+                val hrs = safe / 3600L
+                val mins = (safe % 3600L) / 60L
+                if (mins > 0L) "~${hrs}h ${mins}m left" else "~${hrs}h left"
+            }
         }
     }
 

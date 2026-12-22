@@ -110,6 +110,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val preferredSubtitleLang: StateFlow<String> = prefsRepository.preferredSubtitleLang
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "off")
 
+    val remindersEnabled: StateFlow<Boolean> = prefsRepository.engagementRemindersEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    val notificationPromptShown: StateFlow<Boolean> = prefsRepository.notificationPromptShown
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     val hasDefaultToken: Boolean
         get() {
             val defaultToken = com.example.player.StreamSources.TMDB_READ_TOKEN.trim()
@@ -322,6 +328,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectTab(tab: MainTab) {
         _selectedTab.value = tab
+    }
+
+    fun returnToMovieHome() {
+        _overlayStack.value = emptyList()
+        _selectedTab.value = MainTab.HOME
+    }
+
+    fun setRemindersEnabled(enabled: Boolean) {
+        val ctx = getApplication<Application>().applicationContext
+        if (enabled) {
+            com.example.notifications.EngagementReminderScheduler.schedule(ctx)
+        } else {
+            com.example.notifications.EngagementReminderScheduler.cancel(ctx)
+        }
+        viewModelScope.launch {
+            prefsRepository.setEngagementRemindersEnabled(enabled)
+        }
+    }
+
+    fun recordAppOpen() {
+        viewModelScope.launch {
+            prefsRepository.recordAppOpen()
+            if (prefsRepository.engagementRemindersEnabled.first()) {
+                com.example.notifications.EngagementReminderScheduler.schedule(
+                    getApplication<Application>().applicationContext,
+                )
+            }
+        }
+    }
+
+    fun markNotificationPromptShown() {
+        viewModelScope.launch {
+            prefsRepository.markNotificationPromptShown()
+        }
     }
 
     fun loadHome() {

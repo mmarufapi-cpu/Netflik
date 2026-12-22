@@ -115,6 +115,7 @@ import com.example.ui.components.NetflikImagePlaceholder
 import com.example.ui.components.NetflikWordmark
 import com.example.ui.components.TokenMissingState
 import com.example.ui.components.shimmerEffect
+import com.example.ui.theme.CinemaDisplay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -329,15 +330,15 @@ fun HomeScreen(
                         .background(MaterialTheme.colorScheme.background)
                         .nestedScroll(rubberBandConnection),
                 ) {
-                    // Adapt hero height & image orientation dynamically to each phone/foldable/tablet container
+                    // Give the hero generous cinematic vertical presence without cropping the bottom artwork
                     val isPortraitHero = maxWidth < 600.dp && maxHeight >= maxWidth * 1.15f
                     val heroHeight = remember(maxWidth, maxHeight, isPortraitHero) {
                         if (isPortraitHero) {
-                            val byHeight = maxHeight * 0.62f
-                            val byWidth = maxWidth * 1.28f
-                            minOf(byHeight, byWidth).coerceIn(390.dp, 580.dp)
+                            val byHeight = maxHeight * 0.70f
+                            val byWidth = maxWidth * 1.50f
+                            minOf(byHeight, byWidth).coerceIn(480.dp, 680.dp)
                         } else {
-                            (maxHeight * 0.66f).coerceIn(320.dp, 520.dp)
+                            (maxHeight * 0.74f).coerceIn(390.dp, 580.dp)
                         }
                     }
 
@@ -966,18 +967,19 @@ private fun NetflikHeroSection(
                 )
         )
 
-        // Bottom dark scrim scaled proportionally to heroHeight for title + Watch Now pill legibility
+        // Bottom dark scrim blends smoothly into page background without swallowing the lower artwork
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height((heroHeight * 0.54f).coerceIn(180.dp, 280.dp))
+                .height((heroHeight * 0.44f).coerceIn(190.dp, 280.dp))
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            Color.Black.copy(alpha = 0.68f),
-                            Color.Black.copy(alpha = 0.92f),
+                            Color.Black.copy(alpha = 0.42f),
+                            Color.Black.copy(alpha = 0.86f),
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
                         )
                     )
                 )
@@ -1285,8 +1287,11 @@ private fun NetflikHeroSection(
                     verticalArrangement = Arrangement.spacedBy(if (isCompactHero) 6.dp else 10.dp),
                 ) {
                     Text(
-                        text = displayItem.title,
-                        style = if (isCompactHero) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displayLarge,
+                        text = displayItem.title.uppercase(),
+                        style = (if (isCompactHero) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displayLarge).copy(
+                            fontFamily = CinemaDisplay,
+                            letterSpacing = if (isCompactHero) 1.0.sp else 1.4.sp,
+                        ),
                         color = Color.White,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
@@ -1296,8 +1301,8 @@ private fun NetflikHeroSection(
                     Text(
                         text = displayLabel,
                         style = MaterialTheme.typography.labelLarge,
-                        color = Color.White.copy(alpha = 0.84f),
-                        letterSpacing = 1.1.sp,
+                        color = Color.White.copy(alpha = 0.86f),
+                        letterSpacing = 1.0.sp,
                     )
 
                     Spacer(modifier = Modifier.height(2.dp))
@@ -1407,9 +1412,9 @@ private fun HeroBannerImage(
     var isLoading by remember(item.uniqueKey, primaryUrl) { mutableStateOf(true) }
     var allFailed by remember(item.uniqueKey, primaryUrl) { mutableStateOf(false) }
     val activeUrl = if (useFallback) secondaryUrl else (primaryUrl ?: secondaryUrl)
-    // Balance top & bottom framing cleanly across compact, standard, and tall displays
+    // Keep poster art nicely centered so neither top nor bottom feels clipped
     val heroAlignment = remember(isPortraitHero) {
-        if (isPortraitHero) BiasAlignment(0f, -0.25f) else BiasAlignment(0f, -0.20f)
+        if (isPortraitHero) BiasAlignment(0f, -0.10f) else BiasAlignment(0f, -0.12f)
     }
 
     Box(

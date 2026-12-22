@@ -52,6 +52,7 @@ data class DownloadEntry(
     val status: DownloadStatus = DownloadStatus.DOWNLOADING,
     val progress: Int = 0,
     val speed: String = "",
+    val eta: String = "",
     val size: String = "",
     val totalFragments: Int = 0,
     val completedFragments: Int = 0,

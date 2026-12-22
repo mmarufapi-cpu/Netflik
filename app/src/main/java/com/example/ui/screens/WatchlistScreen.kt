@@ -349,8 +349,9 @@ private fun DownloadRowCard(
                     DownloadStatus.DOWNLOADING -> {
                         val meta = listOfNotNull(
                             "${entry.progress}%",
-                            entry.lastMessage.takeIf { it.isNotBlank() },
                             entry.speed.takeIf { it.isNotBlank() },
+                            entry.eta.takeIf { it.isNotBlank() },
+                            entry.size.takeIf { it.isNotBlank() && entry.eta.isBlank() },
                         ).joinToString(" • ")
                         Text(
                             text = meta,

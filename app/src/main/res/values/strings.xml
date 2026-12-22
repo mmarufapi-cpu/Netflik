@@ -125,7 +125,7 @@
     <string name="tv_nav_live">Live</string>
     <string name="tv_nav_favorites">Favorites</string>
     <string name="tv_nav_settings">Settings</string>
-    <string name="tv_search_hint">Search channels</string>
+    <string name="tv_search_hint">Search channels, sports, country…</string>
     <string name="tv_filters_title">Filters</string>
     <string name="tv_filters_reset">Reset</string>
     <string name="tv_empty_channels">No channel matches.\nTry another word or reset the filters.</string>
@@ -173,4 +173,7 @@
     <string name="library_empty_downloads">No downloads yet.\nTap “Download” on any movie or episode to watch offline.</string>
     <string name="settings_tv_mode_sub">Switch to live channels mode</string>
     <string name="download_notification_permission_denied">Allow notifications to see live download progress.</string>
+    <string name="settings_reminders_title">App reminders</string>
+    <string name="settings_reminders_sub">Occasional picks &amp; live TV updates</string>
+    <string name="reminders_permission_denied">Allow notifications to receive Netflik reminders.</string>
 </resources>
