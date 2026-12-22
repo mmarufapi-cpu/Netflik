@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,6 +69,7 @@ import com.example.download.DownloadEntry
 import com.example.download.DownloadStatus
 import com.example.player.StreamSources
 import com.example.ui.components.MediaGridCard
+import com.example.ui.components.NetflikImagePlaceholder
 
 @Composable
 fun WatchlistScreen(
@@ -282,7 +284,16 @@ private fun DownloadRowCard(
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center,
             ) {
-                if (!posterUrl.isNullOrBlank()) {
+                var posterLoading by remember(posterUrl) { mutableStateOf(!posterUrl.isNullOrBlank()) }
+                var posterFailed by remember(posterUrl) { mutableStateOf(posterUrl.isNullOrBlank()) }
+                if (!posterUrl.isNullOrBlank() && !posterFailed) {
+                    if (posterLoading) {
+                        NetflikImagePlaceholder(
+                            modifier = Modifier.fillMaxSize(),
+                            animated = true,
+                            logoFraction = 0.36f,
+                        )
+                    }
                     AsyncImage(
                         model = ImageRequest.Builder(context)
                             .data(posterUrl)
@@ -290,7 +301,19 @@ private fun DownloadRowCard(
                             .build(),
                         contentDescription = entry.name,
                         contentScale = ContentScale.Crop,
+                        onLoading = { posterLoading = true },
+                        onSuccess = { posterLoading = false },
+                        onError = {
+                            posterLoading = false
+                            posterFailed = true
+                        },
                         modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    NetflikImagePlaceholder(
+                        modifier = Modifier.fillMaxSize(),
+                        animated = false,
+                        logoFraction = 0.36f,
                     )
                 }
                 if (entry.status == DownloadStatus.COMPLETED) {

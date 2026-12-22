@@ -109,6 +109,7 @@ import com.example.ui.components.ErrorStateView
 import com.example.ui.components.HomeSkeletonView
 import com.example.ui.components.MediaSectionRow
 import com.example.ui.components.NetflikCornerBadge
+import com.example.ui.components.NetflikImagePlaceholder
 import com.example.ui.components.NetflikWordmark
 import com.example.ui.components.TokenMissingState
 import com.example.ui.components.shimmerEffect
@@ -1381,13 +1382,13 @@ private fun HeroBannerImage(
     Box(
         modifier = modifier
             .clipToBounds()
-            .background(Color(0xFF141418)),
+            .background(MaterialTheme.colorScheme.background),
     ) {
         if (isLoading && !activeUrl.isNullOrBlank()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .shimmerEffect(),
+            NetflikImagePlaceholder(
+                modifier = Modifier.fillMaxSize(),
+                animated = true,
+                logoFraction = 0.16f,
             )
         }
 
@@ -1417,14 +1418,10 @@ private fun HeroBannerImage(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFF2B1316), Color(0xFF141418)),
-                        )
-                    ),
+            NetflikImagePlaceholder(
+                modifier = Modifier.fillMaxSize(),
+                animated = false,
+                logoFraction = 0.18f,
             )
         }
     }
@@ -1454,7 +1451,15 @@ private fun ExplorePosterCell(
             val fallbackUrl = item.backdropUrl?.takeIf { it != primaryUrl }
             var activeUrl by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl) }
             var loadFailed by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl.isNullOrBlank()) }
+            var isLoading by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(!primaryUrl.isNullOrBlank()) }
             if (!activeUrl.isNullOrBlank() && !loadFailed) {
+                if (isLoading) {
+                    NetflikImagePlaceholder(
+                        modifier = Modifier.fillMaxSize(),
+                        animated = true,
+                        logoFraction = 0.30f,
+                    )
+                }
                 AsyncImage(
                     model = ImageRequest.Builder(context)
                         .data(activeUrl)
@@ -1462,29 +1467,25 @@ private fun ExplorePosterCell(
                         .build(),
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
+                    onLoading = { isLoading = true },
+                    onSuccess = { isLoading = false },
                     onError = {
                         if (activeUrl != fallbackUrl && !fallbackUrl.isNullOrBlank()) {
                             activeUrl = fallbackUrl
+                            isLoading = true
                         } else {
+                            isLoading = false
                             loadFailed = true
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = item.title.take(2).uppercase(),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                NetflikImagePlaceholder(
+                    modifier = Modifier.fillMaxSize(),
+                    animated = false,
+                    logoFraction = 0.32f,
+                )
             }
             NetflikCornerBadge(
                 heightDp = 13,

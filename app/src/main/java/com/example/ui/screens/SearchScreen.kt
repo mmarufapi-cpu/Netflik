@@ -35,9 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -78,9 +76,9 @@ import com.example.data.SearchFuzzyMatcher
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.MediaGridCard
 import com.example.ui.components.NetflikCornerBadge
+import com.example.ui.components.NetflikImagePlaceholder
 import com.example.ui.components.SearchSkeletonView
 import com.example.ui.components.TokenMissingState
-import com.example.ui.components.shimmerEffect
 
 sealed interface SearchUiState {
     data object Idle : SearchUiState
@@ -230,15 +228,18 @@ fun SearchScreen(
         if (showLiveSuggestions) {
             Spacer(modifier = Modifier.height(6.dp))
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                tonalElevation = 2.dp,
-                shadowElevation = 4.dp,
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = androidx.compose.foundation.BorderStroke(
+                    0.75.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("search_suggestions_panel"),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    val hasKeywords = recentMatches.isNotEmpty() || keywordSuggestions.isNotEmpty()
                     recentMatches.forEach { prev ->
                         Row(
                             modifier = Modifier
@@ -247,15 +248,15 @@ fun SearchScreen(
                                     focusManager.clearFocus()
                                     onSearchSubmit(prev)
                                 }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.History,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(17.dp),
                             )
                             Text(
                                 text = prev,
@@ -265,13 +266,12 @@ fun SearchScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            Icon(
-                                imageVector = Icons.Rounded.NorthWest,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
-                            )
                         }
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+                            thickness = 0.5.dp,
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                        )
                     }
 
                     keywordSuggestions.forEach { hint ->
@@ -282,15 +282,15 @@ fun SearchScreen(
                                     focusManager.clearFocus()
                                     onSearchSubmit(hint)
                                 }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp),
                             )
                             Text(
                                 text = hint,
@@ -300,16 +300,19 @@ fun SearchScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            Icon(
-                                imageVector = Icons.Rounded.NorthWest,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
-                            )
                         }
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+                            thickness = 0.5.dp,
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                        )
                     }
 
-                    searchSuggestions.take(4).forEach { suggestion ->
+                    val shownItems = searchSuggestions.take(4)
+                    if (hasKeywords && shownItems.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                    }
+                    shownItems.forEachIndexed { index, suggestion ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -317,16 +320,15 @@ fun SearchScreen(
                                     focusManager.clearFocus()
                                     onTrendingClick(suggestion)
                                 }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .width(42.dp)
-                                    .height(28.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    .width(48.dp)
+                                    .height(30.dp)
+                                    .clip(RoundedCornerShape(6.dp)),
                             ) {
                                 val thumb = suggestion.backdropUrl ?: suggestion.posterUrl
                                 if (!thumb.isNullOrBlank()) {
@@ -334,7 +336,27 @@ fun SearchScreen(
                                         model = thumb,
                                         contentDescription = suggestion.title,
                                         contentScale = ContentScale.Crop,
+                                        loading = {
+                                            NetflikImagePlaceholder(
+                                                modifier = Modifier.fillMaxSize(),
+                                                animated = true,
+                                                logoFraction = 0.42f,
+                                            )
+                                        },
+                                        error = {
+                                            NetflikImagePlaceholder(
+                                                modifier = Modifier.fillMaxSize(),
+                                                animated = false,
+                                                logoFraction = 0.42f,
+                                            )
+                                        },
                                         modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    NetflikImagePlaceholder(
+                                        modifier = Modifier.fillMaxSize(),
+                                        animated = false,
+                                        logoFraction = 0.42f,
                                     )
                                 }
                             }
@@ -350,7 +372,7 @@ fun SearchScreen(
                                 val subMeta = buildList {
                                     if (suggestion.year.isNotBlank()) add(suggestion.year)
                                     if (suggestion.voteAverage > 0.0) add("★ ${suggestion.formattedRating}")
-                                }.joinToString(" • ")
+                                }.joinToString(" · ")
                                 if (subMeta.isNotEmpty()) {
                                     Text(
                                         text = subMeta,
@@ -360,6 +382,13 @@ fun SearchScreen(
                                     )
                                 }
                             }
+                        }
+                        if (index < shownItems.lastIndex) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                                thickness = 0.5.dp,
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                            )
                         }
                     }
                 }
@@ -419,7 +448,7 @@ fun SearchScreen(
                             Spacer(modifier = Modifier.height(4.dp))
                         }
 
-                        items(recentSearches.take(6), key = { "rec_$it" }) { prev ->
+                        items(recentSearches.take(5), key = { "rec_$it" }) { prev ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -427,15 +456,15 @@ fun SearchScreen(
                                         focusManager.clearFocus()
                                         onSearchSubmit(prev)
                                     }
-                                    .padding(vertical = 4.dp),
+                                    .padding(vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.History,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(17.dp),
                                 )
                                 Text(
                                     text = prev,
@@ -451,42 +480,29 @@ fun SearchScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
                                         contentDescription = "Remove $prev",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(17.dp),
                                     )
                                 }
                             }
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+                                thickness = 0.5.dp,
+                            )
                         }
 
                         item(key = "recent_spacer") {
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(18.dp))
                         }
                     }
 
                     item(key = "mood_header") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.search_browse_mood),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            IconButton(
-                                onClick = onRefreshDiscovery,
-                                modifier = Modifier.testTag("search_refresh_discovery_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Refresh moods and trending",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(R.string.search_browse_mood),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
 
                     item(key = "mood_grid") {
@@ -517,26 +533,26 @@ fun SearchScreen(
                                                         contentDescription = mood.name,
                                                         contentScale = ContentScale.Crop,
                                                         loading = {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .fillMaxSize()
-                                                                    .shimmerEffect(),
+                                                            NetflikImagePlaceholder(
+                                                                modifier = Modifier.fillMaxSize(),
+                                                                animated = true,
+                                                                logoFraction = 0.34f,
                                                             )
                                                         },
                                                         error = {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .fillMaxSize()
-                                                                    .background(mood.bgColor),
+                                                            NetflikImagePlaceholder(
+                                                                modifier = Modifier.fillMaxSize(),
+                                                                animated = false,
+                                                                logoFraction = 0.34f,
                                                             )
                                                         },
                                                         modifier = Modifier.fillMaxSize(),
                                                     )
                                                 } else {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .fillMaxSize()
-                                                            .shimmerEffect(),
+                                                    NetflikImagePlaceholder(
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        animated = true,
+                                                        logoFraction = 0.34f,
                                                     )
                                                 }
 
@@ -606,6 +622,20 @@ fun SearchScreen(
                                         model = item.backdropUrl ?: item.posterUrl,
                                         contentDescription = item.title,
                                         contentScale = ContentScale.Crop,
+                                        loading = {
+                                            NetflikImagePlaceholder(
+                                                modifier = Modifier.fillMaxSize(),
+                                                animated = true,
+                                                logoFraction = 0.42f,
+                                            )
+                                        },
+                                        error = {
+                                            NetflikImagePlaceholder(
+                                                modifier = Modifier.fillMaxSize(),
+                                                animated = false,
+                                                logoFraction = 0.42f,
+                                            )
+                                        },
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                     NetflikCornerBadge(

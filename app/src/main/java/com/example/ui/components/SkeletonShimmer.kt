@@ -6,9 +6,11 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -30,22 +32,33 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.ui.theme.LocalIsDarkTheme
 
 /**
  * Lightweight, GPU-composited skeleton shimmer pulse that animates on the render thread
  * with zero per-frame Brush allocations so skeleton screens never lag or stutter.
  */
 fun Modifier.shimmerEffect(): Modifier = composed {
-    val base = MaterialTheme.colorScheme.surfaceContainerHighest
+    val isDark = LocalIsDarkTheme.current
+    val base = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainerHighest
+    } else {
+        Color(0xFFE6E6EC)
+    }
     val transition = rememberInfiniteTransition(label = "shimmer")
     val pulse by transition.animateFloat(
-        initialValue = 0.42f,
-        targetValue = 0.92f,
+        initialValue = if (isDark) 0.44f else 0.55f,
+        targetValue = if (isDark) 0.90f else 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "shimmer_alpha",
@@ -54,23 +67,65 @@ fun Modifier.shimmerEffect(): Modifier = composed {
         .background(base)
 }
 
+/**
+ * Theme-aware Netflik logo placeholder used while covers, episode stills, cast portraits,
+ * channel logos, recommendations, and mood artwork are loading or fall back.
+ */
+@Composable
+fun NetflikImagePlaceholder(
+    modifier: Modifier = Modifier,
+    animated: Boolean = true,
+    logoFraction: Float = 0.34f,
+) {
+    val isDark = LocalIsDarkTheme.current
+    val bgColor = if (isDark) Color(0xFF1A1A20) else Color(0xFFECECF2)
+    val logoAlpha = if (isDark) 0.38f else 0.30f
+
+    BoxWithConstraints(
+        modifier = modifier.background(bgColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (animated) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .shimmerEffect(),
+            )
+        }
+        val minDim = minOf(maxWidth, maxHeight)
+        val logoSize = (minDim * logoFraction).coerceIn(18.dp, 54.dp)
+        Image(
+            painter = painterResource(id = R.drawable.logo_netflik_n),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .size(logoSize)
+                .alpha(logoAlpha),
+        )
+    }
+}
+
 @Composable
 fun HomeSkeletonView(modifier: Modifier = Modifier) {
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(bottom = 28.dp),
-        userScrollEnabled = false,
+        contentPadding = PaddingValues(bottom = 128.dp),
+        userScrollEnabled = true,
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
-        item {
+        item(key = "skeleton_hero") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(480.dp)
-                    .shimmerEffect(),
+                    .height(460.dp),
             ) {
+                NetflikImagePlaceholder(
+                    modifier = Modifier.fillMaxSize(),
+                    animated = true,
+                    logoFraction = 0.16f,
+                )
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -81,7 +136,7 @@ fun HomeSkeletonView(modifier: Modifier = Modifier) {
                     Box(
                         modifier = Modifier
                             .width(210.dp)
-                            .height(34.dp)
+                            .height(32.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .shimmerEffect(),
                     )
@@ -103,7 +158,7 @@ fun HomeSkeletonView(modifier: Modifier = Modifier) {
             }
         }
 
-        items(3) {
+        items(4, key = { "skeleton_row_$it" }) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
@@ -131,15 +186,15 @@ fun HomeSkeletonView(modifier: Modifier = Modifier) {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    userScrollEnabled = false,
                 ) {
-                    items(4) {
-                        Box(
+                    items(5) {
+                        NetflikImagePlaceholder(
                             modifier = Modifier
                                 .width(108.dp)
                                 .height(162.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .shimmerEffect(),
+                                .clip(RoundedCornerShape(10.dp)),
+                            animated = true,
+                            logoFraction = 0.28f,
                         )
                     }
                 }

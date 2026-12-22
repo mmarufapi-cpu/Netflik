@@ -14,11 +14,15 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.content.res.Configuration
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.PreferencesRepository
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
@@ -46,7 +50,6 @@ class MovieDownloadService : Service() {
         const val EXTRA_OPEN_DOWNLOADS = "extra_open_downloads"
 
         private const val NETFLIK_RED = 0xFFE50914.toInt()
-        private const val BRAND_NAME = "Netflik"
         private const val TMDB_THUMB_BASE = "https://image.tmdb.org/t/p/w185"
 
         fun start(
@@ -93,15 +96,18 @@ class MovieDownloadService : Service() {
     }
 
     private lateinit var notificationManager: NotificationManager
+    private lateinit var prefsRepository: PreferencesRepository
     private val imageExecutor = Executors.newSingleThreadExecutor()
     private val posterCache = ConcurrentHashMap<String, Bitmap>()
     private var defaultBrandIcon: Bitmap? = null
+    private var lastBrandIconDark: Boolean? = null
 
     override fun onCreate() {
         super.onCreate()
         HlsMovieDownloader.init(this)
+        prefsRepository = PreferencesRepository(this)
         notificationManager = getSystemService(NotificationManager::class.java)
-        defaultBrandIcon = loadBrandLogoBitmap()
+        refreshBrandIconIfNeeded()
         createChannels()
     }
 
@@ -113,6 +119,7 @@ class MovieDownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
+                refreshBrandIconIfNeeded()
                 val url = intent.getStringExtra(EXTRA_URL) ?: return START_NOT_STICKY
                 val preferredVariantUrl = intent.getStringExtra(EXTRA_VARIANT_URL)
                 val name = intent.getStringExtra(EXTRA_NAME) ?: "Movie"
@@ -264,7 +271,6 @@ class MovieDownloadService : Service() {
         val builder = NotificationCompat.Builder(this, CHANNEL_PROGRESS_ID)
             .setSmallIcon(R.drawable.ic_stat_netflik)
             .setColor(NETFLIK_RED)
-            .setSubText(BRAND_NAME)
             .setContentTitle(title)
             .setContentText(text)
             .setLargeIcon(largeIcon)
@@ -301,7 +307,7 @@ class MovieDownloadService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ALERTS_ID)
             .setSmallIcon(R.drawable.ic_stat_netflik)
             .setColor(NETFLIK_RED)
-            .setSubText(if (isSuccess) "$BRAND_NAME • Downloaded" else "$BRAND_NAME • Error")
+            .setSubText(if (isSuccess) "Downloaded" else "Failed")
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -316,16 +322,43 @@ class MovieDownloadService : Service() {
             .build()
     }
 
-    private fun loadBrandLogoBitmap(): Bitmap? = runCatching {
+    private fun resolveIsDarkTheme(): Boolean {
+        val mode = runCatching { runBlocking { prefsRepository.themeMode.first() } }.getOrDefault("dark")
+        return when (mode.lowercase()) {
+            "light" -> false
+            "system" -> {
+                val nightFlags = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                nightFlags == Configuration.UI_MODE_NIGHT_YES
+            }
+            else -> true
+        }
+    }
+
+    private fun refreshBrandIconIfNeeded() {
+        val isDark = resolveIsDarkTheme()
+        if (defaultBrandIcon == null || lastBrandIconDark != isDark) {
+            defaultBrandIcon = loadBrandLogoBitmap(isDark)
+            lastBrandIconDark = isDark
+        }
+    }
+
+    private fun loadBrandLogoBitmap(isDark: Boolean): Bitmap? = runCatching {
         val raw = BitmapFactory.decodeResource(resources, R.drawable.logo_netflik_n) ?: return@runCatching null
         val size = 192
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.color = 0xFF111115.toInt()
-        val rect = RectF(0f, 0f, size.toFloat(), size.toFloat())
-        canvas.drawRoundRect(rect, 38f, 38f, paint)
-        val pad = 30f
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isDark) 0xFF141418.toInt() else 0xFFF2F2F7.toInt()
+        }
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            color = if (isDark) 0x26FFFFFF else 0x1A000000
+        }
+        val rect = RectF(1.5f, 1.5f, size - 1.5f, size - 1.5f)
+        canvas.drawRoundRect(rect, 38f, 38f, bgPaint)
+        canvas.drawRoundRect(rect, 38f, 38f, strokePaint)
+        val pad = 32f
         val dst = RectF(pad, pad, size - pad, size - pad)
         canvas.drawBitmap(raw, null, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         if (!raw.isRecycled) raw.recycle()

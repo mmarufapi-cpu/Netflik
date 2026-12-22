@@ -8,7 +8,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -31,19 +33,19 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,9 +60,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
@@ -70,6 +72,7 @@ import com.example.data.PersonDetail
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.MediaGridCard
+import com.example.ui.components.NetflikImagePlaceholder
 import com.example.ui.components.TokenMissingState
 import com.example.ui.components.shimmerEffect
 
@@ -78,6 +81,12 @@ sealed interface PersonUiState {
     data object MissingToken : PersonUiState
     data class Error(val message: String) : PersonUiState
     data class Success(val detail: PersonDetail) : PersonUiState
+}
+
+private enum class PersonSortOrder(val label: String) {
+    POPULAR("Popular"),
+    NEWEST("Newest"),
+    TOP_RATED("Top rated"),
 }
 
 @Composable
@@ -102,13 +111,12 @@ fun PersonScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // Clean top app bar
+        // Minimal editorial top bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             IconButton(
                 onClick = onBack,
@@ -122,14 +130,20 @@ fun PersonScreen(
             }
             Text(
                 text = member.name,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 16.dp),
             )
         }
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+            thickness = 0.5.dp,
+        )
 
         AnimatedContent(
             targetState = uiState,
@@ -155,232 +169,404 @@ fun PersonScreen(
                     onRetry = onRetry,
                 )
                 is PersonUiState.Success -> {
-                    val detail = state.detail
-                    var selectedFilter by remember(detail.id) { mutableIntStateOf(0) }
-                    var bioExpanded by remember(detail.id) { mutableStateOf(false) }
+                    PersonDetailContent(
+                        member = member,
+                        detail = state.detail,
+                        onItemClick = onItemClick,
+                    )
+                }
+            }
+        }
+    }
+}
 
-                    val movieCredits = remember(detail.credits) { detail.credits.filter { it.isMovie } }
-                    val tvCredits = remember(detail.credits) { detail.credits.filter { !it.isMovie } }
-                    val visibleCredits = remember(selectedFilter, detail.credits, movieCredits, tvCredits) {
-                        when (selectedFilter) {
-                            1 -> movieCredits
-                            2 -> tvCredits
-                            else -> detail.credits
+@Composable
+private fun PersonDetailContent(
+    member: CastMember,
+    detail: PersonDetail,
+    onItemClick: (MediaItem) -> Unit,
+) {
+    var selectedFilter by remember(detail.id) { mutableIntStateOf(0) }
+    var sortOrder by remember(detail.id) { mutableStateOf(PersonSortOrder.POPULAR) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    var bioExpanded by remember(detail.id) { mutableStateOf(false) }
+
+    val movieCredits = remember(detail.credits) { detail.credits.filter { it.isMovie } }
+    val tvCredits = remember(detail.credits) { detail.credits.filter { !it.isMovie } }
+
+    val visibleCredits = remember(selectedFilter, sortOrder, detail.credits, movieCredits, tvCredits) {
+        val filtered = when (selectedFilter) {
+            1 -> movieCredits
+            2 -> tvCredits
+            else -> detail.credits
+        }
+        when (sortOrder) {
+            PersonSortOrder.POPULAR -> filtered.sortedWith(
+                compareByDescending<MediaItem> { !it.posterPath.isNullOrBlank() || !it.backdropPath.isNullOrBlank() }
+                    .thenByDescending { it.popularity }
+                    .thenByDescending { it.voteCount },
+            )
+            PersonSortOrder.NEWEST -> filtered.sortedWith(
+                compareByDescending<MediaItem> { it.year.toIntOrNull() ?: 0 }
+                    .thenByDescending { it.popularity },
+            )
+            PersonSortOrder.TOP_RATED -> filtered.sortedWith(
+                compareByDescending<MediaItem> { it.voteCount >= 10 }
+                    .thenByDescending { it.voteAverage }
+                    .thenByDescending { it.voteCount },
+            )
+        }
+    }
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(3),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 40.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        // Editorial portrait + bio summary header
+        item(key = "person_header", span = { GridItemSpan(maxLineSpan) }) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                val photoUrl = detail.profileUrl ?: member.profileUrl
+                val context = LocalContext.current
+                var isLoading by remember(photoUrl) { mutableStateOf(!photoUrl.isNullOrBlank()) }
+                var loadFailed by remember(photoUrl) { mutableStateOf(photoUrl.isNullOrBlank()) }
+
+                Box(
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(132.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(
+                            0.75.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            RoundedCornerShape(14.dp),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (!photoUrl.isNullOrBlank() && !loadFailed) {
+                        if (isLoading) {
+                            NetflikImagePlaceholder(
+                                modifier = Modifier.fillMaxSize(),
+                                animated = true,
+                                logoFraction = 0.34f,
+                            )
                         }
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(photoUrl)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = detail.name,
+                            contentScale = ContentScale.Crop,
+                            onLoading = { isLoading = true },
+                            onSuccess = { isLoading = false },
+                            onError = {
+                                isLoading = false
+                                loadFailed = true
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        NetflikImagePlaceholder(
+                            modifier = Modifier.fillMaxSize(),
+                            animated = false,
+                            logoFraction = 0.36f,
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(top = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = detail.name,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    val roleLine = listOfNotNull(
+                        detail.knownForDepartment?.takeIf { it.isNotBlank() },
+                        "${detail.credits.size} titles".takeIf { detail.credits.isNotEmpty() },
+                    ).joinToString(" · ")
+                    if (roleLine.isNotEmpty()) {
+                        Text(
+                            text = roleLine,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                     }
 
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        // Header card with profile photo, department, birth details
-                        item(key = "person_header", span = { GridItemSpan(maxLineSpan) }) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(76.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = detail.name.firstOrNull()?.toString().orEmpty(),
-                                        style = MaterialTheme.typography.headlineMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    val photoUrl = detail.profileUrl ?: member.profileUrl
-                                    if (!photoUrl.isNullOrBlank()) {
-                                        val context = LocalContext.current
-                                        AsyncImage(
-                                            model = ImageRequest.Builder(context)
-                                                .data(photoUrl)
-                                                .crossfade(true)
-                                                .build(),
-                                            contentDescription = detail.name,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    }
-                                }
-
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Text(
-                                        text = detail.name,
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    val metaParts = listOfNotNull(
-                                        detail.knownForDepartment,
-                                        "${detail.credits.size} titles".takeIf { detail.credits.isNotEmpty() },
-                                    )
-                                    if (metaParts.isNotEmpty()) {
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = MaterialTheme.colorScheme.primaryContainer,
-                                        ) {
-                                            Text(
-                                                text = metaParts.joinToString(" · "),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                            )
-                                        }
-                                    }
-                                    detail.birthday?.let { born ->
-                                        Text(
-                                            text = stringResource(R.string.person_born_label, born),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    detail.placeOfBirth?.let { place ->
-                                        Text(
-                                            text = place,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
+                    val lifeLine = buildString {
+                        detail.birthday?.let { born ->
+                            append(stringResource(R.string.person_born_label, born))
                         }
+                        detail.deathday?.let { died ->
+                            if (isNotEmpty()) append(" · ")
+                            append(died)
+                        }
+                    }
+                    if (lifeLine.isNotEmpty()) {
+                        Text(
+                            text = lifeLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
 
-                        // Filmography heading + All / Movies / TV Shows filter chips shown immediately below header
-                        item(key = "person_credits_header", span = { GridItemSpan(maxLineSpan) }) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 4.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    detail.placeOfBirth?.takeIf { it.isNotBlank() }?.let { place ->
+                        Text(
+                            text = place,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Prominent Biography section directly below header (always visible with graceful fallback)
+        item(key = "person_bio", span = { GridItemSpan(maxLineSpan) }) {
+            val cleanBio = detail.biography.trim()
+            val fallbackBio = remember(detail.name, detail.knownForDepartment, detail.placeOfBirth, movieCredits.size, tvCredits.size) {
+                buildString {
+                    append(detail.name)
+                    if (!detail.knownForDepartment.isNullOrBlank()) {
+                        append(" is known for ${detail.knownForDepartment.lowercase()}")
+                    } else {
+                        append(" appears across")
+                    }
+                    if (!detail.placeOfBirth.isNullOrBlank()) {
+                        append(" and hails from ${detail.placeOfBirth}")
+                    }
+                    val parts = listOfNotNull(
+                        "${movieCredits.size} movie${if (movieCredits.size == 1) "" else "s"}".takeIf { movieCredits.isNotEmpty() },
+                        "${tvCredits.size} series".takeIf { tvCredits.isNotEmpty() },
+                    )
+                    if (parts.isNotEmpty()) {
+                        append(", with credits in ${parts.joinToString(" and ")}.")
+                    } else {
+                        append(".")
+                    }
+                    append(" Detailed biography has not been added yet.")
+                }
+            }
+            val displayBio = cleanBio.ifBlank { fallbackBio }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .animateContentSize(animationSpec = tween(220, easing = FastOutSlowInEasing)),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.person_bio_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = displayBio,
+                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                    color = if (cleanBio.isNotBlank()) {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = if (bioExpanded || cleanBio.isBlank()) Int.MAX_VALUE else 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (cleanBio.length > 180) {
+                    Text(
+                        text = stringResource(
+                            if (bioExpanded) R.string.person_show_less else R.string.person_read_more,
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { bioExpanded = !bioExpanded }
+                            .padding(vertical = 4.dp)
+                            .testTag("person_bio_toggle"),
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                    thickness = 0.75.dp,
+                )
+            }
+        }
+
+        // Filmography header + clean filter tabs & sort dropdown
+        item(key = "person_credits_header", span = { GridItemSpan(maxLineSpan) }) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.person_filmography_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+
+                    Box {
+                        Surface(
+                            onClick = { showSortMenu = true },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier.testTag("person_sort_button"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Text(
-                                    text = stringResource(R.string.person_filmography_title),
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground,
+                                    text = sortOrder.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                ) {
-                                    val filters = listOf(
-                                        0 to "${stringResource(R.string.person_filter_all)} (${detail.credits.size})",
-                                        1 to "${stringResource(R.string.person_filter_movies)} (${movieCredits.size})",
-                                        2 to "${stringResource(R.string.person_filter_tv)} (${tvCredits.size})",
-                                    )
-                                    filters.forEach { (idx, label) ->
-                                        val selected = selectedFilter == idx
-                                        FilterChip(
-                                            selected = selected,
-                                            onClick = { selectedFilter = idx },
-                                            label = {
-                                                Text(
-                                                    text = label,
-                                                    maxLines = 1,
-                                                )
-                                            },
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                                labelColor = MaterialTheme.colorScheme.onSurface,
-                                            ),
-                                            modifier = Modifier.testTag("person_filter_$idx"),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (visibleCredits.isEmpty()) {
-                            item(key = "person_empty", span = { GridItemSpan(maxLineSpan) }) {
-                                EmptyStateView(
-                                    title = stringResource(R.string.person_no_credits),
-                                    subtitle = detail.name,
-                                    icon = Icons.Rounded.Movie,
-                                )
-                            }
-                        } else {
-                            items(visibleCredits, key = { "credit_${it.uniqueKey}" }) { item ->
-                                val ratingOrYear = when {
-                                    item.voteAverage > 0.0 -> "★ ${item.formattedRating}"
-                                    item.year.isNotEmpty() -> item.year
-                                    else -> null
-                                }
-                                MediaGridCard(
-                                    item = item,
-                                    onClick = { onItemClick(item) },
-                                    badgeText = ratingOrYear,
-                                    showMetaLine = false,
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Sort credits",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
                         }
 
-                        // Expandable biography placed cleanly beneath the filmography grid
-                        if (detail.biography.isNotBlank()) {
-                            item(key = "person_bio", span = { GridItemSpan(maxLineSpan) }) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 4.dp, vertical = 6.dp)
-                                        .animateContentSize(),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = stringResource(R.string.person_bio_title),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                    )
-                                    Text(
-                                        text = detail.biography,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = if (bioExpanded) Int.MAX_VALUE else 4,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (detail.biography.length > 180) {
+                        DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false },
+                        ) {
+                            PersonSortOrder.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = {
                                         Text(
-                                            text = stringResource(
-                                                if (bioExpanded) R.string.person_show_less else R.string.person_read_more
-                                            ),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .clickable { bioExpanded = !bioExpanded }
-                                                .padding(vertical = 4.dp, horizontal = 2.dp)
-                                                .testTag("person_bio_toggle"),
+                                            text = option.label,
+                                            fontWeight = if (option == sortOrder) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (option == sortOrder) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
                                         )
-                                    }
-                                }
+                                    },
+                                    onClick = {
+                                        sortOrder = option
+                                        showSortMenu = false
+                                    },
+                                    modifier = Modifier.testTag("person_sort_${option.name.lowercase()}"),
+                                )
                             }
                         }
                     }
                 }
+
+                // Minimal underline-like pill tabs for All / Movies / TV Shows
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                ) {
+                    val filters = listOf(
+                        Triple(0, stringResource(R.string.person_filter_all), detail.credits.size),
+                        Triple(1, stringResource(R.string.person_filter_movies), movieCredits.size),
+                        Triple(2, stringResource(R.string.person_filter_tv), tvCredits.size),
+                    )
+                    filters.forEach { (idx, label, count) ->
+                        val selected = selectedFilter == idx
+                        Surface(
+                            onClick = { selectedFilter = idx },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onBackground
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            modifier = Modifier.testTag("person_filter_$idx"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.background
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = count.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.background.copy(alpha = 0.72f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (visibleCredits.isEmpty()) {
+            item(key = "person_empty", span = { GridItemSpan(maxLineSpan) }) {
+                EmptyStateView(
+                    title = stringResource(R.string.person_no_credits),
+                    subtitle = detail.name,
+                    icon = Icons.Rounded.Movie,
+                )
+            }
+        } else {
+            items(visibleCredits, key = { "credit_${it.uniqueKey}" }) { item ->
+                val ratingOrYear = when {
+                    item.voteAverage > 0.0 -> "★ ${item.formattedRating}"
+                    item.year.isNotEmpty() -> item.year
+                    else -> null
+                }
+                MediaGridCard(
+                    item = item,
+                    onClick = { onItemClick(item) },
+                    badgeText = ratingOrYear,
+                    showMetaLine = true,
+                )
             }
         }
     }
@@ -390,28 +576,30 @@ fun PersonScreen(
 private fun PersonSkeletonView(member: CastMember) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 36.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        userScrollEnabled = false,
+        userScrollEnabled = true,
         modifier = Modifier.fillMaxSize(),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Box(
+                NetflikImagePlaceholder(
                     modifier = Modifier
-                        .size(92.dp)
-                        .clip(CircleShape)
-                        .shimmerEffect(),
+                        .width(96.dp)
+                        .height(132.dp)
+                        .clip(RoundedCornerShape(14.dp)),
+                    animated = true,
+                    logoFraction = 0.34f,
                 )
                 Column(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(top = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
@@ -419,20 +607,19 @@ private fun PersonSkeletonView(member: CastMember) {
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground,
-                        textAlign = TextAlign.Start,
-                        maxLines = 1,
+                        maxLines = 2,
                     )
                     Box(
                         modifier = Modifier
                             .width(120.dp)
-                            .height(22.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .height(16.dp)
+                            .clip(RoundedCornerShape(6.dp))
                             .shimmerEffect(),
                     )
                     Box(
                         modifier = Modifier
-                            .width(150.dp)
-                            .height(14.dp)
+                            .width(156.dp)
+                            .height(13.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .shimmerEffect(),
                     )
@@ -440,39 +627,46 @@ private fun PersonSkeletonView(member: CastMember) {
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
                     modifier = Modifier
-                        .width(136.dp)
-                        .height(22.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .width(90.dp)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(6.dp))
                         .shimmerEffect(),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    repeat(3) {
-                        Box(
-                            modifier = Modifier
-                                .width(if (it == 0) 76.dp else 94.dp)
-                                .height(32.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .shimmerEffect(),
-                        )
-                    }
+                repeat(3) { idx ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(if (idx == 2) 0.65f else 1f)
+                            .height(13.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .shimmerEffect(),
+                    )
+                }
+            }
+        }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(3) {
+                    Box(
+                        modifier = Modifier
+                            .width(if (it == 0) 76.dp else 94.dp)
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .shimmerEffect(),
+                    )
                 }
             }
         }
         items(9) {
-            Box(
+            NetflikImagePlaceholder(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(2f / 3f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .shimmerEffect(),
+                    .clip(RoundedCornerShape(12.dp)),
+                animated = true,
+                logoFraction = 0.30f,
             )
         }
     }

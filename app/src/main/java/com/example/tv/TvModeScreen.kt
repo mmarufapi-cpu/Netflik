@@ -118,11 +118,15 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.animation.core.animateFloatAsState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import coil.ImageLoader
 import coil.compose.SubcomposeAsyncImage
 import coil.decode.SvgDecoder
 import com.example.R
+import com.example.ui.components.NetflikImagePlaceholder
 import com.example.ui.components.ShareAppDialog
 import com.example.ui.components.rememberCollapsibleNavState
 import com.example.ui.components.shimmerEffect
@@ -194,28 +198,93 @@ fun TvModeScreen(
         counts.entries.sortedByDescending { it.value }.map { it.key to it.value }
     }
 
-    val filteredChannels = remember(allChannels, searchQuery, filterState, favoriteIds) {
-        val rawQ = searchQuery.trim()
-        val base = allChannels.filter { ch ->
-            val matchesCat = filterState.selectedCategory == "All" ||
-                ch.category.equals(filterState.selectedCategory, ignoreCase = true)
-            val matchesCountry = filterState.selectedCountry == "All" ||
-                ch.country.equals(filterState.selectedCountry, ignoreCase = true)
-            val matchesFav = !filterState.favoritesOnly || ch.id in favoriteIds
-            val matchesHd = !filterState.hdOnly || ch.hasHd
-            val matchesMulti = !filterState.multiStreamOnly || ch.hasBackupLinks
-            matchesCat && matchesCountry && matchesFav && matchesHd && matchesMulti
-        }
-        val searched = if (rawQ.isBlank()) {
-            base
+    // Pre-index all channels once on a background thread so typing never runs Regex on Main Thread
+    var indexedChannels by remember { mutableStateOf<List<TvIndexedChannel>>(emptyList()) }
+    LaunchedEffect(allChannels) {
+        if (allChannels.isEmpty()) {
+            indexedChannels = emptyList()
         } else {
-            TvChannelMatcher.filterAndRank(base, rawQ)
+            indexedChannels = withContext(Dispatchers.Default) {
+                TvChannelMatcher.buildIndex(allChannels)
+            }
         }
-        when (filterState.sortOrder) {
-            TvSortOrder.DEFAULT -> searched
-            TvSortOrder.A_TO_Z -> searched.sortedBy { it.name.lowercase() }
-            TvSortOrder.Z_TO_A -> searched.sortedByDescending { it.name.lowercase() }
+    }
+
+    // Debounce typing to keep keyboard input completely fluid
+    var debouncedQuery by remember { mutableStateOf(searchQuery) }
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isBlank()) {
+            debouncedQuery = ""
+        } else {
+            delay(110)
+            debouncedQuery = searchQuery
         }
+    }
+
+    // Single off-main-thread pass computing BOTH ranked channels and live suggestions
+    var filteredChannels by remember { mutableStateOf(allChannels) }
+    var liveSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(allChannels, indexedChannels, debouncedQuery, filterState, favoriteIds, categoryCounts, countryCounts) {
+        if (allChannels.isEmpty()) {
+            filteredChannels = emptyList()
+            liveSuggestions = emptyList()
+            return@LaunchedEffect
+        }
+        val (ranked, suggestions) = withContext(Dispatchers.Default) {
+            val rawQ = debouncedQuery.trim()
+            val indexReady = indexedChannels.size == allChannels.size
+            val base: List<TvIndexedChannel> = if (indexReady) {
+                indexedChannels.filter { idx ->
+                    val ch = idx.channel
+                    val matchesCat = filterState.selectedCategory == "All" ||
+                        ch.category.equals(filterState.selectedCategory, ignoreCase = true)
+                    val matchesCountry = filterState.selectedCountry == "All" ||
+                        ch.country.equals(filterState.selectedCountry, ignoreCase = true)
+                    val matchesFav = !filterState.favoritesOnly || ch.id in favoriteIds
+                    val matchesHd = !filterState.hdOnly || ch.hasHd
+                    val matchesMulti = !filterState.multiStreamOnly || ch.hasBackupLinks
+                    matchesCat && matchesCountry && matchesFav && matchesHd && matchesMulti
+                }
+            } else {
+                emptyList()
+            }
+
+            val searched: List<TvChannel> = when {
+                !indexReady -> allChannels.filter { ch ->
+                    val matchesCat = filterState.selectedCategory == "All" ||
+                        ch.category.equals(filterState.selectedCategory, ignoreCase = true)
+                    val matchesCountry = filterState.selectedCountry == "All" ||
+                        ch.country.equals(filterState.selectedCountry, ignoreCase = true)
+                    val matchesFav = !filterState.favoritesOnly || ch.id in favoriteIds
+                    val matchesHd = !filterState.hdOnly || ch.hasHd
+                    val matchesMulti = !filterState.multiStreamOnly || ch.hasBackupLinks
+                    matchesCat && matchesCountry && matchesFav && matchesHd && matchesMulti
+                }
+                rawQ.isBlank() -> base.map { it.channel }
+                else -> TvChannelMatcher.filterAndRankIndexed(base, rawQ)
+            }
+
+            val sorted = when (filterState.sortOrder) {
+                TvSortOrder.DEFAULT -> searched
+                TvSortOrder.A_TO_Z -> searched.sortedBy { it.name.lowercase() }
+                TvSortOrder.Z_TO_A -> searched.sortedByDescending { it.name.lowercase() }
+            }
+
+            val builtSuggestions = if (rawQ.length >= 2) {
+                TvChannelMatcher.buildSuggestionsFromResults(
+                    rawQuery = rawQ,
+                    categories = categoryCounts.map { it.first },
+                    countries = countryCounts.map { it.first },
+                    rankedChannels = if (rawQ.isNotBlank()) searched else emptyList(),
+                    limit = 5,
+                )
+            } else {
+                emptyList()
+            }
+            sorted to builtSuggestions
+        }
+        filteredChannels = ranked
+        liveSuggestions = suggestions
     }
 
     val favoriteChannels = remember(allChannels, favoriteIds) {
@@ -265,6 +334,7 @@ fun TvModeScreen(
                             allCount = allChannels.size,
                             categoryCounts = categoryCounts,
                             filteredChannels = filteredChannels,
+                            liveSuggestions = liveSuggestions,
                             searchQuery = searchQuery,
                             recentSearches = recentSearches,
                             filterState = filterState,
@@ -397,6 +467,7 @@ private fun TvLiveFeedTab(
     allCount: Int,
     categoryCounts: List<Pair<String, Int>>,
     filteredChannels: List<TvChannel>,
+    liveSuggestions: List<String>,
     searchQuery: String,
     recentSearches: List<String>,
     filterState: TvFilterState,
@@ -416,14 +487,6 @@ private fun TvLiveFeedTab(
     val focusManager = LocalFocusManager.current
     val isDark = LocalIsDarkTheme.current
     var isSearchFocused by remember { mutableStateOf(false) }
-
-    val liveSuggestions = remember(allChannels, searchQuery) {
-        if (searchQuery.trim().length >= 2) {
-            TvChannelMatcher.buildSuggestions(allChannels, searchQuery, limit = 5)
-        } else {
-            emptyList()
-        }
-    }
 
     val triggerPx = with(density) { 86.dp.toPx() }
     val restingPx = with(density) { 64.dp.toPx() }
@@ -680,127 +743,6 @@ private fun TvLiveFeedTab(
                     }
                 }
 
-                // Live TV search suggestions while typing
-                if (isSearchFocused && liveSuggestions.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        tonalElevation = 2.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp)
-                            .testTag("tv_search_suggestions_panel"),
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            liveSuggestions.forEach { hint ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            onSearchChange(hint)
-                                            onSearchSubmit(hint)
-                                            focusManager.clearFocus()
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(17.dp),
-                                    )
-                                    Text(
-                                        text = hint,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Rounded.NorthWest,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else if (searchQuery.isBlank() && recentSearches.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        items(recentSearches.take(6), key = { "tv_rec_$it" }) { prev ->
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        modifier = Modifier
-                                            .clickable {
-                                                onSearchChange(prev)
-                                                onSearchSubmit(prev)
-                                                focusManager.clearFocus()
-                                            }
-                                            .padding(vertical = 7.dp, horizontal = 2.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.History,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                        Text(
-                                            text = prev,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .clickable { onRemoveRecentSearch(prev) },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Remove $prev",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        item(key = "tv_rec_clear") {
-                            TextButton(onClick = onClearRecentSearches) {
-                                Text(
-                                    text = stringResource(R.string.search_clear_all),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                    }
-                }
-
                 Spacer(modifier = Modifier.height(10.dp))
 
                 if (uiState is TvUiState.Success && categoryCounts.isNotEmpty()) {
@@ -833,6 +775,138 @@ private fun TvLiveFeedTab(
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                     thickness = 0.75.dp,
                 )
+            }
+        }
+
+        // Non-sticky live suggestions panel (scrolls naturally and never bloats sticky header)
+        if (isSearchFocused && searchQuery.trim().length >= 2 && liveSuggestions.isNotEmpty()) {
+            item(key = "tv_live_suggestions") {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                        .testTag("tv_search_suggestions_panel"),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        liveSuggestions.forEachIndexed { idx, hint ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onSearchChange(hint)
+                                        onSearchSubmit(hint)
+                                        focusManager.clearFocus()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                                Text(
+                                    text = hint,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (idx < liveSuggestions.lastIndex) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+                                    thickness = 0.5.dp,
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (searchQuery.isBlank() && recentSearches.isNotEmpty() && isSearchFocused) {
+            // Human-crafted calm recent searches list shown only when focused & query empty (non-sticky!)
+            item(key = "tv_recent_searches") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.search_recent_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = stringResource(R.string.search_clear_all),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onClearRecentSearches() }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    val shownRecents = recentSearches.take(5)
+                    shownRecents.forEachIndexed { idx, prev ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSearchChange(prev)
+                                    onSearchSubmit(prev)
+                                    focusManager.clearFocus()
+                                }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.History,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Text(
+                                text = prev,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(onClick = { onRemoveRecentSearch(prev) }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Remove $prev",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                        if (idx < shownRecents.lastIndex) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+                                thickness = 0.5.dp,
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
             }
         }
 
@@ -983,7 +1057,22 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+private class TvIndexedChannel(
+    val channel: TvChannel,
+    val nameNorm: String,
+    val nameNoSpace: String,
+    val catNorm: String,
+    val countryNorm: String,
+    val langNorm: String,
+    val qualityNorm: String,
+    val haystack: String,
+    val hayTokens: List<String>,
+)
+
 private object TvChannelMatcher {
+    private val NON_ALNUM_REGEX = Regex("[^a-z0-9\\s]")
+    private val MULTI_SPACE_REGEX = Regex("\\s+")
+
     private val aliasMap = mapOf(
         "bd" to listOf("bangladesh", "bengali", "bangla"),
         "bangla" to listOf("bengali", "bangladesh", "bd"),
@@ -1025,7 +1114,27 @@ private object TvChannelMatcher {
     )
 
     private fun norm(s: String): String =
-        s.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+        s.lowercase().replace(NON_ALNUM_REGEX, " ").replace(MULTI_SPACE_REGEX, " ").trim()
+
+    fun buildIndex(channels: List<TvChannel>): List<TvIndexedChannel> = channels.map { ch ->
+        val nameNorm = norm(ch.name)
+        val catNorm = norm(ch.category)
+        val countryNorm = norm(ch.country)
+        val langNorm = norm(ch.language)
+        val qualityNorm = ch.streams.joinToString(" ") { it.quality.lowercase() }
+        val haystack = "$nameNorm $catNorm $countryNorm $langNorm $qualityNorm"
+        TvIndexedChannel(
+            channel = ch,
+            nameNorm = nameNorm,
+            nameNoSpace = nameNorm.replace(" ", ""),
+            catNorm = catNorm,
+            countryNorm = countryNorm,
+            langNorm = langNorm,
+            qualityNorm = qualityNorm,
+            haystack = haystack,
+            hayTokens = haystack.split(' ').filter { it.isNotBlank() },
+        )
+    }
 
     private fun isCloseToken(a: String, b: String): Boolean {
         if (a == b || b.startsWith(a) || (a.length >= 3 && b.contains(a))) return true
@@ -1058,39 +1167,31 @@ private object TvChannelMatcher {
         return mismatches + (a.length - i) + (b.length - j) <= 1
     }
 
-    fun filterAndRank(channels: List<TvChannel>, rawQuery: String): List<TvChannel> {
+    fun filterAndRankIndexed(indexed: List<TvIndexedChannel>, rawQuery: String): List<TvChannel> {
         val normQ = norm(rawQuery)
-        if (normQ.isBlank()) return channels
+        if (normQ.isBlank()) return indexed.map { it.channel }
         val noSpaceQ = normQ.replace(" ", "")
-        val tokens = normQ.split(" ").filter { it.isNotBlank() && it != "tv" && it != "channel" && it != "live" }
-            .ifEmpty { normQ.split(" ").filter { it.isNotBlank() } }
+        val splitTokens = normQ.split(' ').filter { it.isNotBlank() }
+        val tokens = splitTokens.filter { it != "tv" && it != "channel" && it != "live" }
+            .ifEmpty { splitTokens }
 
-        val scored = ArrayList<Pair<TvChannel, Int>>(channels.size / 4 + 1)
-        for (ch in channels) {
-            val nameNorm = norm(ch.name)
-            val nameNoSpace = nameNorm.replace(" ", "")
-            val catNorm = norm(ch.category)
-            val countryNorm = norm(ch.country)
-            val langNorm = norm(ch.language)
-            val qualityNorm = ch.streams.joinToString(" ") { it.quality.lowercase() }
-            val haystack = "$nameNorm $catNorm $countryNorm $langNorm $qualityNorm"
-            val hayTokens = haystack.split(" ").filter { it.isNotBlank() }
-
+        val scored = ArrayList<Pair<TvChannel, Int>>(indexed.size / 4 + 1)
+        for (item in indexed) {
             var score = 0
             when {
-                nameNorm == normQ || nameNoSpace == noSpaceQ -> score += 120
-                nameNorm.startsWith(normQ) || nameNoSpace.startsWith(noSpaceQ) -> score += 90
-                nameNorm.contains(normQ) || nameNoSpace.contains(noSpaceQ) -> score += 65
+                item.nameNorm == normQ || item.nameNoSpace == noSpaceQ -> score += 120
+                item.nameNorm.startsWith(normQ) || item.nameNoSpace.startsWith(noSpaceQ) -> score += 90
+                item.nameNorm.contains(normQ) || item.nameNoSpace.contains(noSpaceQ) -> score += 65
             }
 
             var allMatched = true
             for (tok in tokens) {
                 val aliases = aliasMap[tok].orEmpty()
-                val directHit = nameNorm.contains(tok) || catNorm.contains(tok) ||
-                    countryNorm.contains(tok) || langNorm.contains(tok) || qualityNorm.contains(tok)
-                val aliasHit = aliases.any { al -> haystack.contains(al) }
+                val directHit = item.nameNorm.contains(tok) || item.catNorm.contains(tok) ||
+                    item.countryNorm.contains(tok) || item.langNorm.contains(tok) || item.qualityNorm.contains(tok)
+                val aliasHit = aliases.any { al -> item.haystack.contains(al) }
                 val fuzzyHit = if (!directHit && !aliasHit && tok.length >= 4) {
-                    hayTokens.any { ht -> isCloseToken(tok, ht) }
+                    item.hayTokens.any { ht -> isCloseToken(tok, ht) }
                 } else false
 
                 if (!directHit && !aliasHit && !fuzzyHit) {
@@ -1098,15 +1199,16 @@ private object TvChannelMatcher {
                     break
                 }
                 score += when {
-                    nameNorm.contains(tok) -> 28
-                    countryNorm.contains(tok) || langNorm.contains(tok) -> 20
-                    catNorm.contains(tok) -> 18
+                    item.nameNorm.contains(tok) -> 28
+                    item.countryNorm.contains(tok) || item.langNorm.contains(tok) -> 20
+                    item.catNorm.contains(tok) -> 18
                     aliasHit -> 14
                     else -> 10
                 }
             }
 
             if (allMatched && score > 0) {
+                val ch = item.channel
                 if (!ch.logoUrl.isNullOrBlank()) score += 4
                 if (ch.hasHd) score += 2
                 if (ch.hasBackupLinks) score += 2
@@ -1116,32 +1218,35 @@ private object TvChannelMatcher {
         return scored.sortedByDescending { it.second }.map { it.first }
     }
 
-    fun buildSuggestions(channels: List<TvChannel>, rawQuery: String, limit: Int = 5): List<String> {
-        val normQ = norm(rawQuery)
+    fun buildSuggestionsFromResults(
+        rawQuery: String,
+        categories: List<String>,
+        countries: List<String>,
+        rankedChannels: List<TvChannel>,
+        limit: Int = 5,
+    ): List<String> {
+        val trimmed = rawQuery.trim()
+        val normQ = norm(trimmed)
         if (normQ.length < 2) return emptyList()
         val results = LinkedHashSet<String>()
-        // 1) Matching categories and countries first
-        channels.asSequence()
-            .map { it.category.trim() }
-            .filter { it.isNotBlank() && norm(it).contains(normQ) && !it.equals(rawQuery.trim(), true) }
-            .distinct()
+
+        categories.asSequence()
+            .filter { it.isNotBlank() && norm(it).contains(normQ) && !it.equals(trimmed, true) }
             .take(2)
             .forEach { results.add(it) }
-        channels.asSequence()
-            .map { it.country.trim() }
-            .filter { it.isNotBlank() && norm(it).contains(normQ) && !it.equals(rawQuery.trim(), true) }
-            .distinct()
+
+        countries.asSequence()
+            .filter { it.isNotBlank() && norm(it).contains(normQ) && !it.equals(trimmed, true) }
             .take(2)
             .forEach { results.add(it) }
-        // 2) Matching top channel names from filterAndRank
-        filterAndRank(channels, rawQuery)
-            .asSequence()
-            .map { it.name.trim() }
-            .filter { it.isNotBlank() && !it.equals(rawQuery.trim(), true) }
-            .forEach {
-                if (results.size >= limit) return@forEach
-                results.add(it)
+
+        for (ch in rankedChannels) {
+            if (results.size >= limit) break
+            val name = ch.name.trim()
+            if (name.isNotBlank() && !name.equals(trimmed, true)) {
+                results.add(name)
             }
+        }
         return results.take(limit)
     }
 }
@@ -1345,15 +1450,6 @@ internal fun TvChannelLogoCircle(
     val fallbackBg = if (isDark) Color(0xFF1F1F24) else Color(0xFFF3F3F5)
     val borderCol = MaterialTheme.colorScheme.outlineVariant
 
-    val initials = remember(channelName) {
-        channelName.trim()
-            .split(Regex("\\s+"))
-            .filter { it.isNotBlank() }
-            .take(2)
-            .joinToString("") { it.first().uppercase() }
-            .ifBlank { "TV" }
-    }
-
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
@@ -1372,28 +1468,31 @@ internal fun TvChannelLogoCircle(
                     .fillMaxSize()
                     .padding(9.dp),
                 error = {
-                    Text(
-                        text = initials,
-                        color = Color(0xFF18181B),
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = (sizeDp * 0.28f).sp,
+                    NetflikImagePlaceholder(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape),
+                        animated = false,
+                        logoFraction = 0.42f,
                     )
                 },
                 loading = {
-                    Box(
+                    NetflikImagePlaceholder(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(CircleShape)
-                            .shimmerEffect(),
+                            .clip(CircleShape),
+                        animated = true,
+                        logoFraction = 0.40f,
                     )
                 },
             )
         } else {
-            Text(
-                text = initials,
-                color = MaterialTheme.colorScheme.onBackground,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = (sizeDp * 0.28f).sp,
+            NetflikImagePlaceholder(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape),
+                animated = false,
+                logoFraction = 0.40f,
             )
         }
     }

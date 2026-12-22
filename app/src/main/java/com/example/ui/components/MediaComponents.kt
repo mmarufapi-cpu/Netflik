@@ -241,7 +241,15 @@ fun MediaPosterCard(
         val fallbackUrl = item.backdropUrl?.takeIf { it != primaryUrl }
         var activeUrl by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl) }
         var loadFailed by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl.isNullOrBlank()) }
+        var isLoading by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(!primaryUrl.isNullOrBlank()) }
         if (!activeUrl.isNullOrBlank() && !loadFailed) {
+            if (isLoading) {
+                NetflikImagePlaceholder(
+                    modifier = Modifier.fillMaxSize(),
+                    animated = true,
+                    logoFraction = 0.30f,
+                )
+            }
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(activeUrl)
@@ -249,32 +257,25 @@ fun MediaPosterCard(
                     .build(),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
+                onLoading = { isLoading = true },
+                onSuccess = { isLoading = false },
                 onError = {
                     if (activeUrl != fallbackUrl && !fallbackUrl.isNullOrBlank()) {
                         activeUrl = fallbackUrl
+                        isLoading = true
                     } else {
+                        isLoading = false
                         loadFailed = true
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .padding(8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            NetflikImagePlaceholder(
+                modifier = Modifier.fillMaxSize(),
+                animated = false,
+                logoFraction = 0.32f,
+            )
         }
 
         NetflikCornerBadge(
@@ -353,7 +354,15 @@ fun MediaGridCard(
             val fallbackUrl = item.backdropUrl?.takeIf { it != primaryUrl }
             var activeUrl by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl) }
             var loadFailed by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl.isNullOrBlank()) }
+            var isLoading by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(!primaryUrl.isNullOrBlank()) }
             if (!activeUrl.isNullOrBlank() && !loadFailed) {
+                if (isLoading) {
+                    NetflikImagePlaceholder(
+                        modifier = Modifier.fillMaxSize(),
+                        animated = true,
+                        logoFraction = 0.30f,
+                    )
+                }
                 AsyncImage(
                     model = ImageRequest.Builder(context)
                         .data(activeUrl)
@@ -361,30 +370,25 @@ fun MediaGridCard(
                         .build(),
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
+                    onLoading = { isLoading = true },
+                    onSuccess = { isLoading = false },
                     onError = {
                         if (activeUrl != fallbackUrl && !fallbackUrl.isNullOrBlank()) {
                             activeUrl = fallbackUrl
+                            isLoading = true
                         } else {
+                            isLoading = false
                             loadFailed = true
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .padding(8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.BrokenImage,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
+                NetflikImagePlaceholder(
+                    modifier = Modifier.fillMaxSize(),
+                    animated = false,
+                    logoFraction = 0.32f,
+                )
             }
 
             NetflikCornerBadge(
@@ -479,7 +483,15 @@ fun ContinueWatchingCard(
             val fallbackUrl = item.posterUrl?.takeIf { it != primaryUrl }
             var activeUrl by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl) }
             var loadFailed by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(primaryUrl.isNullOrBlank()) }
+            var isLoading by remember(item.uniqueKey, primaryUrl, fallbackUrl) { mutableStateOf(!primaryUrl.isNullOrBlank()) }
             if (!activeUrl.isNullOrBlank() && !loadFailed) {
+                if (isLoading) {
+                    NetflikImagePlaceholder(
+                        modifier = Modifier.fillMaxSize(),
+                        animated = true,
+                        logoFraction = 0.30f,
+                    )
+                }
                 AsyncImage(
                     model = ImageRequest.Builder(context)
                         .data(activeUrl)
@@ -487,29 +499,25 @@ fun ContinueWatchingCard(
                         .build(),
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
+                    onLoading = { isLoading = true },
+                    onSuccess = { isLoading = false },
                     onError = {
                         if (activeUrl != fallbackUrl && !fallbackUrl.isNullOrBlank()) {
                             activeUrl = fallbackUrl
+                            isLoading = true
                         } else {
+                            isLoading = false
                             loadFailed = true
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.BrokenImage,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
+                NetflikImagePlaceholder(
+                    modifier = Modifier.fillMaxSize(),
+                    animated = false,
+                    logoFraction = 0.32f,
+                )
             }
             Box(
                 modifier = Modifier

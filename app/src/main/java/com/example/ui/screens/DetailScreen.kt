@@ -103,6 +103,7 @@ import com.example.ui.components.DetailSkeletonView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.NETFLIK_SHARE_URL
 import com.example.ui.components.NetflikCornerBadge
+import com.example.ui.components.NetflikImagePlaceholder
 import com.example.ui.components.NetflikWordmark
 import com.example.ui.components.TokenMissingState
 import com.example.ui.components.shimmerEffect
@@ -349,10 +350,18 @@ fun DetailScreen(
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
                             loading = {
-                                Box(modifier = Modifier.fillMaxSize().shimmerEffect())
+                                NetflikImagePlaceholder(
+                                    modifier = Modifier.fillMaxSize(),
+                                    animated = true,
+                                    logoFraction = 0.18f,
+                                )
                             },
                             error = {
-                                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh))
+                                NetflikImagePlaceholder(
+                                    modifier = Modifier.fillMaxSize(),
+                                    animated = false,
+                                    logoFraction = 0.20f,
+                                )
                             },
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -658,7 +667,16 @@ fun DetailScreen(
                                                 val recPrimary = rec.backdropUrl ?: rec.posterUrl
                                                 val recFallback = rec.posterUrl?.takeIf { it != recPrimary }
                                                 var recUrl by remember(rec.uniqueKey, recPrimary) { mutableStateOf(recPrimary) }
-                                                if (!recUrl.isNullOrBlank()) {
+                                                var recLoading by remember(rec.uniqueKey, recPrimary) { mutableStateOf(!recPrimary.isNullOrBlank()) }
+                                                var recFailed by remember(rec.uniqueKey, recPrimary) { mutableStateOf(recPrimary.isNullOrBlank()) }
+                                                if (!recUrl.isNullOrBlank() && !recFailed) {
+                                                    if (recLoading) {
+                                                        NetflikImagePlaceholder(
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            animated = true,
+                                                            logoFraction = 0.30f,
+                                                        )
+                                                    }
                                                     AsyncImage(
                                                         model = ImageRequest.Builder(context)
                                                             .data(recUrl)
@@ -666,12 +684,24 @@ fun DetailScreen(
                                                             .build(),
                                                         contentDescription = rec.title,
                                                         contentScale = ContentScale.Crop,
+                                                        onLoading = { recLoading = true },
+                                                        onSuccess = { recLoading = false },
                                                         onError = {
                                                             if (recUrl != recFallback && !recFallback.isNullOrBlank()) {
                                                                 recUrl = recFallback
+                                                                recLoading = true
+                                                            } else {
+                                                                recLoading = false
+                                                                recFailed = true
                                                             }
                                                         },
                                                         modifier = Modifier.fillMaxSize(),
+                                                    )
+                                                } else {
+                                                    NetflikImagePlaceholder(
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        animated = false,
+                                                        logoFraction = 0.32f,
                                                     )
                                                 }
                                                 NetflikCornerBadge(
@@ -1171,15 +1201,32 @@ private fun CastAvatarCard(
             )
             if (!member.profileUrl.isNullOrBlank()) {
                 val context = LocalContext.current
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(member.profileUrl)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = member.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                var castLoading by remember(member.profileUrl) { mutableStateOf(true) }
+                var castFailed by remember(member.profileUrl) { mutableStateOf(false) }
+                if (castLoading) {
+                    NetflikImagePlaceholder(
+                        modifier = Modifier.fillMaxSize(),
+                        animated = true,
+                        logoFraction = 0.34f,
+                    )
+                }
+                if (!castFailed) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(member.profileUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = member.name,
+                        contentScale = ContentScale.Crop,
+                        onLoading = { castLoading = true },
+                        onSuccess = { castLoading = false },
+                        onError = {
+                            castLoading = false
+                            castFailed = true
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
         Spacer(modifier = Modifier.height(8.dp))
@@ -1245,7 +1292,17 @@ private fun EpisodeRowItem(
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center,
             ) {
+                var thumbLoading by remember(episode.seasonNumber, episode.episodeNumber, primaryThumb, secondaryThumb) {
+                    mutableStateOf(!primaryThumb.isNullOrBlank())
+                }
                 if (!activeThumb.isNullOrBlank() && !thumbFailed) {
+                    if (thumbLoading) {
+                        NetflikImagePlaceholder(
+                            modifier = Modifier.fillMaxSize(),
+                            animated = true,
+                            logoFraction = 0.32f,
+                        )
+                    }
                     AsyncImage(
                         model = ImageRequest.Builder(context)
                             .data(activeThumb)
@@ -1253,14 +1310,24 @@ private fun EpisodeRowItem(
                             .build(),
                         contentDescription = episode.name,
                         contentScale = ContentScale.Crop,
+                        onLoading = { thumbLoading = true },
+                        onSuccess = { thumbLoading = false },
                         onError = {
                             if (activeThumb != secondaryThumb && !secondaryThumb.isNullOrBlank()) {
                                 activeThumb = secondaryThumb
+                                thumbLoading = true
                             } else {
+                                thumbLoading = false
                                 thumbFailed = true
                             }
                         },
                         modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    NetflikImagePlaceholder(
+                        modifier = Modifier.fillMaxSize(),
+                        animated = false,
+                        logoFraction = 0.34f,
                     )
                 }
                 Surface(

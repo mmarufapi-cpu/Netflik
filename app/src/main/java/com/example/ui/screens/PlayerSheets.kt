@@ -64,6 +64,7 @@ import com.example.player.PlayerSource
 import com.example.player.PlayerTrackBridge
 import com.example.player.PlayerTracksSnapshot
 import com.example.player.StreamSources
+import com.example.ui.components.NetflikImagePlaceholder
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -834,7 +835,27 @@ private fun PlayerEpisodeRow(
                         model = episode.stillUrl,
                         contentDescription = episode.name,
                         contentScale = ContentScale.Crop,
+                        loading = {
+                            NetflikImagePlaceholder(
+                                modifier = Modifier.fillMaxSize(),
+                                animated = true,
+                                logoFraction = 0.36f,
+                            )
+                        },
+                        error = {
+                            NetflikImagePlaceholder(
+                                modifier = Modifier.fillMaxSize(),
+                                animated = false,
+                                logoFraction = 0.36f,
+                            )
+                        },
                         modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    NetflikImagePlaceholder(
+                        modifier = Modifier.fillMaxSize(),
+                        animated = false,
+                        logoFraction = 0.36f,
                     )
                 }
                 Box(

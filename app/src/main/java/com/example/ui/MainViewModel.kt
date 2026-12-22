@@ -446,9 +446,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             jobs.forEachIndexed { idx, (mood, deferred) ->
                 val items = (deferred.await() as? ApiResult.Success)?.data.orEmpty()
-                val candidates = items.filter { !it.backdropUrl.isNullOrBlank() || !it.posterUrl.isNullOrBlank() }
+                val landscapeCandidates = items.filter { !it.backdropUrl.isNullOrBlank() }
+                val candidates = landscapeCandidates.ifEmpty {
+                    items.filter { !it.posterUrl.isNullOrBlank() }
+                }
                 val rotated = if (candidates.isNotEmpty()) {
-                    val start = (rotationBase + idx * 3) % candidates.size
+                    val start = (rotationBase + idx * 2) % candidates.size
                     candidates.drop(start) + candidates.take(start)
                 } else {
                     emptyList()
@@ -720,23 +723,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _searchQuery.value = name
         searchJob = viewModelScope.launch {
             _searchState.value = SearchUiState.Loading
-            val textSearchDeferred = async { tmdbRepository.searchMultiSmart(name) }
-            val genreDeferred = async { tmdbRepository.discoverByGenre(movieGenreId, tvGenreId) }
+            val genreRes = tmdbRepository.discoverByGenre(movieGenreId, tvGenreId)
 
-            val textRes = textSearchDeferred.await()
-            val genreRes = genreDeferred.await()
-
-            if (textRes is ApiResult.MissingToken && genreRes is ApiResult.MissingToken) {
+            if (genreRes is ApiResult.MissingToken) {
                 _searchState.value = SearchUiState.MissingToken
                 return@launch
             }
 
-            val merged = LinkedHashMap<String, MediaItem>()
-            (genreRes as? ApiResult.Success)?.data.orEmpty().forEach { merged.putIfAbsent(it.uniqueKey, it) }
-            val smartData = (textRes as? ApiResult.Success)?.data
-            if (smartData != null && !smartData.isEmptyWithSuggestions) {
-                smartData.items.forEach { merged.putIfAbsent(it.uniqueKey, it) }
+            if (genreRes is ApiResult.Error) {
+                _searchState.value = SearchUiState.Error(genreRes.message)
+                return@launch
             }
+
+            val items = (genreRes as ApiResult.Success).data
+                .distinctBy { it.uniqueKey }
 
             val moodIntent = SearchIntent(
                 rawQuery = name,
@@ -751,7 +751,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 year = null,
             )
 
-            _searchState.value = if (merged.isNotEmpty()) {
+            _searchState.value = if (items.isNotEmpty()) {
                 prefsRepository.addRecentSearch(name)
                 searchPaginationContext = TmdbRepository.SearchPaginationContext(
                     mode = TmdbRepository.SearchSourceMode.DISCOVER_INTENT,
@@ -760,7 +760,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     totalPages = 10,
                 )
                 SearchUiState.Success(
-                    results = merged.values.toList(),
+                    results = items,
                     usedFuzzyFallback = false,
                     usedSmartDiscovery = true,
                     smartLabel = name,
@@ -770,28 +770,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     hasMorePages = true,
                     isLoadingMore = false,
                 )
-            } else if (smartData != null && smartData.items.isNotEmpty()) {
-                searchPaginationContext = smartData.paginationContext
-                SearchUiState.Success(
-                    results = smartData.items,
-                    usedFuzzyFallback = smartData.usedFuzzyFallback,
-                    usedSmartDiscovery = smartData.usedSmartDiscovery,
-                    smartLabel = smartData.smartLabel,
-                    isEmptyWithSuggestions = smartData.isEmptyWithSuggestions,
-                    searchedQuery = name,
-                    currentPage = smartData.currentPage,
-                    hasMorePages = smartData.hasMorePages,
-                    isLoadingMore = false,
-                )
-            } else if (genreRes is ApiResult.Error) {
-                SearchUiState.Error(genreRes.message)
-            } else if (textRes is ApiResult.Error) {
-                SearchUiState.Error(textRes.message)
             } else {
                 SearchUiState.Success(
                     results = emptyList(),
                     usedFuzzyFallback = false,
+                    usedSmartDiscovery = false,
+                    smartLabel = name,
+                    isEmptyWithSuggestions = true,
                     searchedQuery = name,
+                    currentPage = 1,
+                    hasMorePages = false,
+                    isLoadingMore = false,
                 )
             }
         }

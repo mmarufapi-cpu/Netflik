@@ -1361,24 +1361,43 @@ class TmdbRepository(
     suspend fun discoverByGenre(movieGenreId: Int, tvGenreId: Int): ApiResult<List<MediaItem>> = coroutineScope {
         if (!hasValidToken()) return@coroutineScope ApiResult.MissingToken
         val moviesDeferred = async {
-            tmdbFetch("/discover/movie?with_genres=$movieGenreId&sort_by=popularity.desc&page=1")
+            tmdbFetch("/discover/movie?with_genres=$movieGenreId&sort_by=popularity.desc&vote_count.gte=40&page=1")
         }
         val tvDeferred = async {
-            tmdbFetch("/discover/tv?with_genres=$tvGenreId&sort_by=popularity.desc&page=1")
+            tmdbFetch("/discover/tv?with_genres=$tvGenreId&sort_by=popularity.desc&vote_count.gte=30&page=1")
         }
         val moviesRes = moviesDeferred.await()
         val tvRes = tvDeferred.await()
         if (moviesRes is ApiResult.MissingToken || tvRes is ApiResult.MissingToken) {
             return@coroutineScope ApiResult.MissingToken
         }
-        val movies = (moviesRes as? ApiResult.Success)
+        var movies = (moviesRes as? ApiResult.Success)
             ?.data?.optJSONArray("results")
-            ?.let { parseMediaList(it, forcedMediaType = "movie", limit = 9) }
+            ?.let { parseMediaList(it, forcedMediaType = "movie", limit = 15) }
             .orEmpty()
-        val tv = (tvRes as? ApiResult.Success)
+        var tv = (tvRes as? ApiResult.Success)
             ?.data?.optJSONArray("results")
-            ?.let { parseMediaList(it, forcedMediaType = "tv", limit = 9) }
+            ?.let { parseMediaList(it, forcedMediaType = "tv", limit = 15) }
             .orEmpty()
+
+        // Retry without vote_count threshold only if both came back empty
+        if (movies.isEmpty() && tv.isEmpty()) {
+            val fallbackMovies = async {
+                tmdbFetch("/discover/movie?with_genres=$movieGenreId&sort_by=popularity.desc&page=1")
+            }
+            val fallbackTv = async {
+                tmdbFetch("/discover/tv?with_genres=$tvGenreId&sort_by=popularity.desc&page=1")
+            }
+            movies = (fallbackMovies.await() as? ApiResult.Success)
+                ?.data?.optJSONArray("results")
+                ?.let { parseMediaList(it, forcedMediaType = "movie", limit = 12) }
+                .orEmpty()
+            tv = (fallbackTv.await() as? ApiResult.Success)
+                ?.data?.optJSONArray("results")
+                ?.let { parseMediaList(it, forcedMediaType = "tv", limit = 12) }
+                .orEmpty()
+        }
+
         if (movies.isEmpty() && tv.isEmpty() && moviesRes is ApiResult.Error && tvRes is ApiResult.Error) {
             return@coroutineScope ApiResult.Error(moviesRes.message)
         }
@@ -1388,7 +1407,7 @@ class TmdbRepository(
             if (i < movies.size) merged.add(movies[i])
             if (i < tv.size) merged.add(tv[i])
         }
-        ApiResult.Success(merged.take(15))
+        ApiResult.Success(merged.take(24))
     }
 
     suspend fun loadHomeFeed(
