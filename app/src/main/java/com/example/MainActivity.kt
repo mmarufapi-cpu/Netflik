@@ -84,7 +84,9 @@ import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SectionListScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.WatchlistScreen
+import com.example.ui.theme.DevicePerformance
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalIsLowEndDevice
 import com.example.ui.theme.NetflikDarkNavBarBg
 import com.example.ui.theme.NetflikDarkNavInactive
 import com.example.ui.theme.NetflikLightNavBarBg
@@ -139,18 +141,23 @@ class MainActivity : ComponentActivity() {
             val openDownloads by pendingOpenDownloadsState
             val openTv by pendingOpenTvState
             val openHome by pendingOpenHomeState
+            val isLowEndDevice = remember { DevicePerformance.isLowEndDevice(applicationContext) }
             StreambertTheme(darkTheme = resolvedDarkTheme) {
-                NetflikApp(
-                    viewModel = viewModel,
-                    pendingDeepLink = deepLink,
-                    onConsumeDeepLink = { pendingDeepLinkState.value = null },
-                    pendingOpenDownloads = openDownloads,
-                    onConsumeOpenDownloads = { pendingOpenDownloadsState.value = false },
-                    pendingOpenTv = openTv,
-                    onConsumeOpenTv = { pendingOpenTvState.value = false },
-                    pendingOpenHome = openHome,
-                    onConsumeOpenHome = { pendingOpenHomeState.value = false },
-                )
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalIsLowEndDevice provides isLowEndDevice,
+                ) {
+                    NetflikApp(
+                        viewModel = viewModel,
+                        pendingDeepLink = deepLink,
+                        onConsumeDeepLink = { pendingDeepLinkState.value = null },
+                        pendingOpenDownloads = openDownloads,
+                        onConsumeOpenDownloads = { pendingOpenDownloadsState.value = false },
+                        pendingOpenTv = openTv,
+                        onConsumeOpenTv = { pendingOpenTvState.value = false },
+                        pendingOpenHome = openHome,
+                        onConsumeOpenHome = { pendingOpenHomeState.value = false },
+                    )
+                }
             }
         }
     }

@@ -29,6 +29,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalIsLowEndDevice
 import com.example.ui.theme.NetflikBlack
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -54,13 +55,22 @@ fun NetflikSplashScreen(
         else -> R.drawable.logo_netflik_wordmark_light
     }
 
-    val nScale = remember { Animatable(if (isTvMode) 0.88f else 1f) }
-    val nAlpha = remember { Animatable(if (isTvMode) 0.8f else 1f) }
-    val wordmarkReveal = remember { Animatable(0f) }
+    val isLowEnd = LocalIsLowEndDevice.current
+    val nScale = remember { Animatable(if (isTvMode && !isLowEnd) 0.88f else 1f) }
+    val nAlpha = remember { Animatable(if (isTvMode && !isLowEnd) 0.8f else 1f) }
+    val wordmarkReveal = remember { Animatable(if (isLowEnd) 1f else 0f) }
     val zoomExit = remember { Animatable(1f) }
     val splashAlpha = remember { Animatable(1f) }
 
-    LaunchedEffect(isTvMode) {
+    LaunchedEffect(isTvMode, isLowEnd) {
+        if (isLowEnd) {
+            delay(80)
+            onMidpoint?.invoke()
+            delay(90)
+            splashAlpha.animateTo(0f, tween(durationMillis = 150, easing = FastOutSlowInEasing))
+            onFinished()
+            return@LaunchedEffect
+        }
         if (isTvMode) {
             launch {
                 nAlpha.animateTo(1f, tween(durationMillis = 160))

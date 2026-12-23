@@ -85,10 +85,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.example.data.MediaItem
 import com.example.data.WatchHistoryEntry
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalIsLowEndDevice
 
 const val TMDB_API_SETTINGS_URL = "https://www.themoviedb.org/settings/api"
 
@@ -260,11 +262,15 @@ fun MediaPosterCard(
                     logoFraction = 0.30f,
                 )
             }
+            val isLowEnd = LocalIsLowEndDevice.current
             AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(activeUrl)
-                    .crossfade(true)
-                    .build(),
+                model = remember(context, activeUrl, isLowEnd) {
+                    ImageRequest.Builder(context)
+                        .data(activeUrl)
+                        .precision(Precision.INEXACT)
+                        .crossfade(if (isLowEnd) 0 else 140)
+                        .build()
+                },
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 onLoading = { isLoading = true },
@@ -378,11 +384,15 @@ fun MediaGridCard(
                         logoFraction = 0.30f,
                     )
                 }
+                val isLowEnd = LocalIsLowEndDevice.current
                 AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(activeUrl)
-                        .crossfade(true)
-                        .build(),
+                    model = remember(context, activeUrl, isLowEnd) {
+                        ImageRequest.Builder(context)
+                            .data(activeUrl)
+                            .precision(Precision.INEXACT)
+                            .crossfade(if (isLowEnd) 0 else 140)
+                            .build()
+                    },
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     onLoading = { isLoading = true },
@@ -513,11 +523,15 @@ fun ContinueWatchingCard(
                         logoFraction = 0.30f,
                     )
                 }
+                val isLowEnd = LocalIsLowEndDevice.current
                 AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(activeUrl)
-                        .crossfade(true)
-                        .build(),
+                    model = remember(context, activeUrl, isLowEnd) {
+                        ImageRequest.Builder(context)
+                            .data(activeUrl)
+                            .precision(Precision.INEXACT)
+                            .crossfade(if (isLowEnd) 0 else 140)
+                            .build()
+                    },
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     onLoading = { isLoading = true },

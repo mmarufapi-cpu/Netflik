@@ -76,9 +76,11 @@ import androidx.media3.common.util.UnstableApi
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.example.R
+import com.example.ui.theme.DevicePerformance
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -113,7 +115,20 @@ fun OfflineVideoPlayerScreen(
     var duration by remember { mutableLongStateOf(0L) }
 
     val exoPlayer = remember(entry.filePath) {
-        ExoPlayer.Builder(context).build().apply {
+        val isLowEnd = DevicePerformance.isLowEndDevice(context)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ if (isLowEnd) 6_000 else 10_000,
+                /* maxBufferMs = */ if (isLowEnd) 18_000 else 30_000,
+                /* bufferForPlaybackMs = */ if (isLowEnd) 1_000 else 1_200,
+                /* bufferForPlaybackAfterRebufferMs = */ if (isLowEnd) 2_000 else 2_500,
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+        ExoPlayer.Builder(context)
+            .setLoadControl(loadControl)
+            .build()
+            .apply {
             val filePath = entry.filePath
             if (filePath.isNullOrBlank() || !File(filePath).exists()) {
                 errorText = "Offline file not found."

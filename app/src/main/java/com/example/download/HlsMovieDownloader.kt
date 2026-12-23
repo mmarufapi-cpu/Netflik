@@ -222,7 +222,7 @@ object HlsMovieDownloader {
                     )
                 }
                 cleanupTempFiles(downloadDir, id)
-                store.saveDownloads(_downloads.value)
+                if (initialized) store.saveDownloads(_downloads.value)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 cleanupTempFiles(downloadDir, id)
                 throw e

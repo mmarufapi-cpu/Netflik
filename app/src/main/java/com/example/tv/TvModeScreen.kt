@@ -130,9 +130,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import coil.ImageLoader
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.example.ui.components.DelayedNetflikPlaceholder
 import com.example.ui.components.NetflikImagePlaceholder
@@ -143,6 +144,7 @@ import com.example.ui.components.scrollRevealItem
 import com.example.ui.components.shimmerEffect
 import com.example.ui.screens.AppearanceSelectorRow
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalIsLowEndDevice
 import com.example.ui.theme.NetflikDarkNavBarBg
 import com.example.ui.theme.NetflikDarkNavInactive
 import com.example.ui.theme.NetflikLightNavBarBg
@@ -178,6 +180,7 @@ fun TvModeScreen(
 
     val navState = rememberCollapsibleNavState()
     val isDark = LocalIsDarkTheme.current
+    val isLowEnd = LocalIsLowEndDevice.current
     val navBarBg = if (isDark) NetflikDarkNavBarBg else NetflikLightNavBarBg
     val navInactive = if (isDark) NetflikDarkNavInactive else NetflikLightNavInactive
 
@@ -897,6 +900,7 @@ private fun TvLiveFeedTab(
                         contentType = { "tv_channel_row" },
                     ) { rowItems ->
                         val rowKey = "row_${rowItems.first().id}"
+                        val isLowEnd = LocalIsLowEndDevice.current
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -904,7 +908,7 @@ private fun TvLiveFeedTab(
                                 .scrollRevealItem(
                                     listState = listState,
                                     itemKey = rowKey,
-                                    enabled = true,
+                                    enabled = !isLowEnd,
                                     topFadeHeightFraction = 0.22f,
                                     bottomRevealFraction = 0.20f,
                                     maxShiftPx = 22f,
@@ -1508,40 +1512,53 @@ internal fun TvChannelLogoCircle(
     ) {
         if (!logoUrl.isNullOrBlank()) {
             val ctx = LocalContext.current
-            val logoRequest = remember(ctx, logoUrl, sizeDp) {
-                val px = (sizeDp * ctx.resources.displayMetrics.density * 1.5f).toInt().coerceIn(96, 256)
+            val isLowEnd = LocalIsLowEndDevice.current
+            var isLoading by remember(logoUrl) { mutableStateOf(true) }
+            var loadFailed by remember(logoUrl) { mutableStateOf(false) }
+            val logoRequest = remember(ctx, logoUrl, sizeDp, isLowEnd) {
+                val scale = if (isLowEnd) 1.0f else 1.5f
+                val maxPx = if (isLowEnd) 160 else 256
+                val px = (sizeDp * ctx.resources.displayMetrics.density * scale).toInt().coerceIn(72, maxPx)
                 ImageRequest.Builder(ctx)
                     .data(logoUrl)
                     .size(px)
-                    .crossfade(160)
+                    .precision(Precision.INEXACT)
+                    .crossfade(if (isLowEnd) 0 else 140)
                     .build()
             }
-            SubcomposeAsyncImage(
-                model = logoRequest,
-                imageLoader = imageLoader,
-                contentDescription = channelName,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(9.dp),
-                error = {
-                    NetflikImagePlaceholder(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape),
-                        animated = false,
-                        logoFraction = 0.42f,
-                    )
-                },
-                loading = {
+            if (loadFailed) {
+                NetflikImagePlaceholder(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape),
+                    animated = false,
+                    logoFraction = 0.42f,
+                )
+            } else {
+                if (isLoading) {
                     DelayedNetflikPlaceholder(
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(CircleShape),
                         logoFraction = 0.40f,
                     )
-                },
-            )
+                }
+                AsyncImage(
+                    model = logoRequest,
+                    imageLoader = imageLoader,
+                    contentDescription = channelName,
+                    contentScale = ContentScale.Fit,
+                    onLoading = { isLoading = true },
+                    onSuccess = { isLoading = false },
+                    onError = {
+                        isLoading = false
+                        loadFailed = true
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(9.dp),
+                )
+            }
         } else {
             NetflikImagePlaceholder(
                 modifier = Modifier
@@ -1598,6 +1615,7 @@ private fun TvFavoritesTab(
         } else {
             MaterialTheme.colorScheme.surfaceContainerLowest
         }
+        val isLowEnd = LocalIsLowEndDevice.current
         val cardBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.45f else 0.7f)
 
         LazyColumn(
@@ -1749,7 +1767,7 @@ private fun TvFavoritesTab(
                             .scrollRevealItem(
                                 listState = favListState,
                                 itemKey = rowKey,
-                                enabled = true,
+                                enabled = !isLowEnd,
                                 topFadeHeightFraction = 0.14f,
                                 bottomRevealFraction = 0.16f,
                                 maxShiftPx = 18f,
@@ -1833,36 +1851,49 @@ private fun TvFavoriteChannelCard(
                     ) {
                         if (!channel.logoUrl.isNullOrBlank()) {
                             val ctx = LocalContext.current
-                            val logoRequest = remember(ctx, channel.logoUrl) {
-                                val px = (50 * ctx.resources.displayMetrics.density * 1.6f).toInt().coerceIn(96, 256)
+                            val isLowEnd = LocalIsLowEndDevice.current
+                            var isLoading by remember(channel.logoUrl) { mutableStateOf(true) }
+                            var loadFailed by remember(channel.logoUrl) { mutableStateOf(false) }
+                            val logoRequest = remember(ctx, channel.logoUrl, isLowEnd) {
+                                val scale = if (isLowEnd) 1.0f else 1.5f
+                                val maxPx = if (isLowEnd) 144 else 256
+                                val px = (50 * ctx.resources.displayMetrics.density * scale).toInt().coerceIn(72, maxPx)
                                 ImageRequest.Builder(ctx)
                                     .data(channel.logoUrl)
                                     .size(px)
-                                    .crossfade(160)
+                                    .precision(Precision.INEXACT)
+                                    .crossfade(if (isLowEnd) 0 else 140)
                                     .build()
                             }
-                            SubcomposeAsyncImage(
-                                model = logoRequest,
-                                imageLoader = imageLoader,
-                                contentDescription = channel.name,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(6.dp),
-                                error = {
-                                    NetflikImagePlaceholder(
-                                        modifier = Modifier.fillMaxSize(),
-                                        animated = false,
-                                        logoFraction = 0.42f,
-                                    )
-                                },
-                                loading = {
+                            if (loadFailed) {
+                                NetflikImagePlaceholder(
+                                    modifier = Modifier.fillMaxSize(),
+                                    animated = false,
+                                    logoFraction = 0.42f,
+                                )
+                            } else {
+                                if (isLoading) {
                                     DelayedNetflikPlaceholder(
                                         modifier = Modifier.fillMaxSize(),
                                         logoFraction = 0.40f,
                                     )
-                                },
-                            )
+                                }
+                                AsyncImage(
+                                    model = logoRequest,
+                                    imageLoader = imageLoader,
+                                    contentDescription = channel.name,
+                                    contentScale = ContentScale.Fit,
+                                    onLoading = { isLoading = true },
+                                    onSuccess = { isLoading = false },
+                                    onError = {
+                                        isLoading = false
+                                        loadFailed = true
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(6.dp),
+                                )
+                            }
                         } else {
                             NetflikImagePlaceholder(
                                 modifier = Modifier.fillMaxSize(),

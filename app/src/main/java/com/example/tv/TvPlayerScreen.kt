@@ -105,12 +105,14 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.ImageLoader
 import com.example.R
+import com.example.ui.theme.DevicePerformance
 import kotlinx.coroutines.delay
 
 @OptIn(UnstableApi::class, ExperimentalFoundationApi::class)
@@ -161,11 +163,22 @@ fun TvPlayerScreen(
     val latestCurrentStream by rememberUpdatedState(currentStream)
 
     val exoPlayer = remember(context) {
+        val isLowEnd = DevicePerformance.isLowEndDevice(context)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ if (isLowEnd) 6_000 else 10_000,
+                /* maxBufferMs = */ if (isLowEnd) 15_000 else 28_000,
+                /* bufferForPlaybackMs = */ if (isLowEnd) 1_000 else 1_200,
+                /* bufferForPlaybackAfterRebufferMs = */ if (isLowEnd) 2_000 else 2_500,
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
         ExoPlayer.Builder(context)
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .build()
             .apply {

@@ -122,6 +122,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.components.scrollRevealItem
 import com.example.ui.components.shimmerEffect
+import com.example.ui.theme.LocalIsLowEndDevice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -189,6 +190,7 @@ fun HomeScreen(
             )
             is HomeUiState.Success -> {
                 val feed = state.feed
+                val isLowEnd = LocalIsLowEndDevice.current
                 val lifecycleOwner = LocalLifecycleOwner.current
                 var isLifecycleResumed by remember {
                     mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
@@ -460,7 +462,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "recommendation_row",
-                                            enabled = true,
+                                            enabled = !isLowEnd,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -480,7 +482,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "top_rated",
-                                            enabled = true,
+                                            enabled = !isLowEnd,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -500,7 +502,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "trending_movies",
-                                            enabled = true,
+                                            enabled = !isLowEnd,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -520,7 +522,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "trending_tv",
-                                            enabled = true,
+                                            enabled = !isLowEnd,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -540,7 +542,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "kids_row",
-                                            enabled = true,
+                                            enabled = !isLowEnd,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -560,7 +562,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "now_playing_movies",
-                                            enabled = true,
+                                            enabled = !isLowEnd,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -580,7 +582,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "popular_movies",
-                                            enabled = true,
+                                            enabled = !isLowEnd,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -600,7 +602,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "airing_today_tv",
-                                            enabled = true,
+                                            enabled = !isLowEnd,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -620,7 +622,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "popular_tv",
-                                            enabled = true,
+                                            enabled = !isLowEnd,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -654,7 +656,7 @@ fun HomeScreen(
                                     modifier = Modifier.scrollRevealItem(
                                         listState = listState,
                                         itemKey = secKey,
-                                        enabled = true,
+                                        enabled = !isLowEnd,
                                     ),
                                 ) {
                                     MediaSectionRow(
@@ -737,7 +739,7 @@ fun HomeScreen(
                                         .scrollRevealItem(
                                             listState = listState,
                                             itemKey = rowKey,
-                                            enabled = true,
+                                            enabled = !isLowEnd,
                                             topFadeHeightFraction = 0.14f,
                                             bottomRevealFraction = 0.18f,
                                             maxShiftPx = 22f,
@@ -1568,11 +1570,15 @@ private fun HeroBannerImage(
         }
 
         if (!activeUrl.isNullOrBlank() && !allFailed) {
+            val isLowEnd = LocalIsLowEndDevice.current
             AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(activeUrl)
-                    .crossfade(true)
-                    .build(),
+                model = remember(context, activeUrl, isLowEnd) {
+                    ImageRequest.Builder(context)
+                        .data(activeUrl)
+                        .precision(Precision.INEXACT)
+                        .crossfade(if (isLowEnd) 0 else 140)
+                        .build()
+                },
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 alignment = heroAlignment,
@@ -1639,11 +1645,15 @@ private fun ExplorePosterCell(
                         logoFraction = 0.30f,
                     )
                 }
+                val isLowEnd = LocalIsLowEndDevice.current
                 AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(activeUrl)
-                        .crossfade(true)
-                        .build(),
+                    model = remember(context, activeUrl, isLowEnd) {
+                        ImageRequest.Builder(context)
+                            .data(activeUrl)
+                            .precision(Precision.INEXACT)
+                            .crossfade(if (isLowEnd) 0 else 140)
+                            .build()
+                    },
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     onLoading = { isLoading = true },

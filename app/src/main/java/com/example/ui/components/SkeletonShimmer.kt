@@ -51,6 +51,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalIsLowEndDevice
 import kotlinx.coroutines.delay
 
 /**
@@ -78,8 +79,9 @@ private fun ProvideSharedShimmerClock(content: @Composable () -> Unit) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val isLowEnd = LocalIsLowEndDevice.current
     val staticAlpha = if (isDark) 0.65f else 0.78f
-    val pulse = if (isResumed) {
+    val pulse = if (isResumed && !isLowEnd) {
         val transition = rememberInfiniteTransition(label = "shared_shimmer")
         val value by transition.animateFloat(
             initialValue = if (isDark) 0.44f else 0.56f,
@@ -128,7 +130,8 @@ fun Modifier.shimmerEffect(): Modifier = composed {
             lifecycleOwner.lifecycle.addObserver(observer)
             onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
-        if (isResumed) {
+        val isLowEnd = LocalIsLowEndDevice.current
+        if (isResumed && !isLowEnd) {
             val transition = rememberInfiniteTransition(label = "shimmer")
             val pulse by transition.animateFloat(
                 initialValue = if (isDark) 0.44f else 0.56f,
