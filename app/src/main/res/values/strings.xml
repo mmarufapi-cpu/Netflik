@@ -176,4 +176,11 @@
     <string name="settings_reminders_title">App reminders</string>
     <string name="settings_reminders_sub">Occasional picks &amp; live TV updates</string>
     <string name="reminders_permission_denied">Allow notifications to receive Netflik reminders.</string>
+    <string name="action_notify_me">Notify Me</string>
+    <string name="action_notified">Notified</string>
+    <string name="upcoming_release_label">Releases %1$s</string>
+    <string name="upcoming_coming_soon">Coming soon</string>
+    <string name="upcoming_reminder_set_dated">We\'ll notify you on %1$s.</string>
+    <string name="upcoming_reminder_set_tbd">Reminder saved. Release date is TBD.</string>
+    <string name="upcoming_reminder_removed">Release reminder removed.</string>
 </resources>

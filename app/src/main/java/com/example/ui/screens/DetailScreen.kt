@@ -50,6 +50,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
@@ -104,6 +106,7 @@ import com.example.download.DownloadStreamResolver
 import com.example.download.MovieDownloadService
 import com.example.download.ResolvedDownloadStream
 import com.example.download.VideoQualityOption
+import com.example.notifications.ReleaseReminderStore
 import com.example.ui.components.DetailSkeletonView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.NETFLIK_SHARE_URL
@@ -169,6 +172,31 @@ fun DetailScreen(
     var pendingDownloadTarget by remember { mutableStateOf<Triple<MediaItem, Int?, Int?>?>(null) }
     var pendingDownloadImdb by remember { mutableStateOf<String?>(null) }
     var pendingNotifyAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var pendingReleaseReminderItem by remember { mutableStateOf<MediaItem?>(null) }
+    var reminderStateTick by remember { mutableStateOf(0) }
+
+    val releasePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val target = pendingReleaseReminderItem
+        pendingReleaseReminderItem = null
+        if (granted && target != null) {
+            val triggerMs = ReleaseReminderStore.schedule(context, target)
+            reminderStateTick++
+            val msg = if (triggerMs > 0L && !target.formattedReleaseDate.isNullOrBlank()) {
+                context.getString(R.string.upcoming_reminder_set_dated, target.formattedReleaseDate)
+            } else {
+                context.getString(R.string.upcoming_reminder_set_tbd)
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        } else if (!granted) {
+            Toast.makeText(
+                context,
+                context.getString(R.string.reminders_permission_denied),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -480,7 +508,11 @@ fun DetailScreen(
 
                         Spacer(modifier = Modifier.height(2.dp))
 
-                        // Action row: Play + My list + clean icon-only Download button
+                        // Action row: Play (or Notify Me if upcoming) + My list + Download button
+                        val isUpcoming = detail.isUpcoming
+                        val isReminderSet = remember(item.uniqueKey, reminderStateTick) {
+                            ReleaseReminderStore.isScheduled(context, item.uniqueKey)
+                        }
                         val targetSeason = if (item.isMovie) null else state.selectedSeason
                         val targetEpisode = if (item.isMovie) null else (state.episodes.firstOrNull()?.episodeNumber ?: 1)
                         val matchingDownload = remember(downloads, item.id, item.mediaType, targetSeason, targetEpisode) {
@@ -492,44 +524,143 @@ fun DetailScreen(
                             }
                         }
 
+                        if (isUpcoming) {
+                            val releaseLabel = item.formattedReleaseDate?.let {
+                                stringResource(R.string.upcoming_release_label, it)
+                            } ?: stringResource(R.string.upcoming_coming_soon)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NotificationsNone,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = releaseLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Button(
-                                onClick = {
-                                    val firstEp = if (item.isMovie) 1 else (state.episodes.firstOrNull()?.episodeNumber ?: 1)
-                                    onPlayClick(
-                                        item,
-                                        if (item.isMovie) 1 else state.selectedSeason,
-                                        firstEp,
-                                        detail.imdbId,
-                                        episodeCount,
+                            if (isUpcoming) {
+                                Button(
+                                    onClick = {
+                                        if (isReminderSet) {
+                                            ReleaseReminderStore.remove(context, item.uniqueKey)
+                                            reminderStateTick++
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.upcoming_reminder_removed),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                            ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.POST_NOTIFICATIONS,
+                                            ) != PackageManager.PERMISSION_GRANTED
+                                        ) {
+                                            pendingReleaseReminderItem = item
+                                            releasePermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            val triggerMs = ReleaseReminderStore.schedule(context, item)
+                                            reminderStateTick++
+                                            val msg = if (triggerMs > 0L && !item.formattedReleaseDate.isNullOrBlank()) {
+                                                context.getString(R.string.upcoming_reminder_set_dated, item.formattedReleaseDate)
+                                            } else {
+                                                context.getString(R.string.upcoming_reminder_set_tbd)
+                                            }
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(25.dp),
+                                    colors = if (isReminderSet) {
+                                        ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            contentColor = MaterialTheme.colorScheme.onBackground,
+                                        )
+                                    } else {
+                                        ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                    },
+                                    border = if (isReminderSet) {
+                                        BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary)
+                                    } else null,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                                    modifier = Modifier
+                                        .weight(1.25f)
+                                        .height(50.dp)
+                                        .testTag("detail_notify_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isReminderSet) {
+                                            Icons.Rounded.NotificationsActive
+                                        } else {
+                                            Icons.Rounded.NotificationsNone
+                                        },
+                                        contentDescription = null,
+                                        tint = if (isReminderSet) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        },
+                                        modifier = Modifier.size(19.dp),
                                     )
-                                },
-                                shape = RoundedCornerShape(25.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                ),
-                                contentPadding = PaddingValues(vertical = 14.dp),
-                                modifier = Modifier
-                                    .weight(1.2f)
-                                    .height(50.dp)
-                                    .testTag("detail_watch_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.action_play),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(
+                                            if (isReminderSet) R.string.action_notified else R.string.action_notify_me
+                                        ),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            } else {
+                                Button(
+                                    onClick = {
+                                        val firstEp = if (item.isMovie) 1 else (state.episodes.firstOrNull()?.episodeNumber ?: 1)
+                                        onPlayClick(
+                                            item,
+                                            if (item.isMovie) 1 else state.selectedSeason,
+                                            firstEp,
+                                            detail.imdbId,
+                                            episodeCount,
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(25.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
+                                    contentPadding = PaddingValues(vertical = 14.dp),
+                                    modifier = Modifier
+                                        .weight(1.2f)
+                                        .height(50.dp)
+                                        .testTag("detail_watch_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.action_play),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
                             }
 
                             OutlinedButton(
@@ -576,20 +707,22 @@ fun DetailScreen(
                                 )
                             }
 
-                            DetailDownloadIconButton(
-                                matchingDownload = matchingDownload,
-                                isResolving = isResolvingDownload,
-                                onDownloadClick = {
-                                    triggerDownload(
-                                        targetItem = item,
-                                        imdbId = detail.imdbId,
-                                        season = targetSeason,
-                                        episode = targetEpisode,
-                                    )
-                                },
-                                onCancelClick = { id -> onCancelDownload(id) },
-                                onPlayOfflineClick = { entry -> onPlayOffline(entry) },
-                            )
+                            if (!isUpcoming) {
+                                DetailDownloadIconButton(
+                                    matchingDownload = matchingDownload,
+                                    isResolving = isResolvingDownload,
+                                    onDownloadClick = {
+                                        triggerDownload(
+                                            targetItem = item,
+                                            imdbId = detail.imdbId,
+                                            season = targetSeason,
+                                            episode = targetEpisode,
+                                        )
+                                    },
+                                    onCancelClick = { id -> onCancelDownload(id) },
+                                    onPlayOfflineClick = { entry -> onPlayOffline(entry) },
+                                )
+                            }
                         }
 
                         // Quiet, borderless progress line shown ONLY while resolving or actively downloading

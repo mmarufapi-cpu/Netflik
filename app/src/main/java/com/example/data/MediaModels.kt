@@ -1,6 +1,8 @@
 package com.example.data
 
 import com.example.player.StreamSources
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
 
 data class MediaItem(
@@ -39,6 +41,36 @@ data class MediaItem(
 
     val uniqueKey: String
         get() = "${mediaType}_$id"
+
+    val formattedReleaseDate: String?
+        get() {
+            val raw = releaseDate?.trim()?.take(10) ?: return null
+            if (raw.length != 10 || raw[4] != '-' || raw[7] != '-') return null
+            val parsed = runCatching {
+                SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                    isLenient = false
+                }.parse(raw)
+            }.getOrNull() ?: return null
+            return SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(parsed)
+        }
+
+    val isUpcoming: Boolean
+        get() {
+            val raw = releaseDate?.trim()?.take(10) ?: return false
+            if (raw.length != 10 || raw[4] != '-' || raw[7] != '-') return false
+            val parsed = runCatching {
+                SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                    isLenient = false
+                }.parse(raw)
+            }.getOrNull() ?: return false
+            val todayStart = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            return parsed.time > todayStart
+        }
 }
 
 data class CastMember(
@@ -88,6 +120,13 @@ data class MediaDetail(
 ) {
     val logoUrl: String?
         get() = logoPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" }
+
+    val isUpcoming: Boolean
+        get() {
+            if (item.isUpcoming) return true
+            val st = status?.trim()?.lowercase(Locale.US) ?: return false
+            return st in setOf("planned", "in production", "post production", "rumored")
+        }
 
     val formattedDuration: String?
         get() = when {
