@@ -58,6 +58,20 @@ data class SeasonSummary(
     val posterPath: String?,
 )
 
+data class TrailerItem(
+    val key: String,
+    val name: String,
+    val site: String,
+    val type: String,
+    val official: Boolean = false,
+) {
+    val youtubeUrl: String
+        get() = "https://www.youtube.com/watch?v=$key"
+
+    val thumbnailUrl: String
+        get() = "https://img.youtube.com/vi/$key/hqdefault.jpg"
+}
+
 data class MediaDetail(
     val item: MediaItem,
     val genres: List<String>,
@@ -69,7 +83,12 @@ data class MediaDetail(
     val imdbId: String?,
     val seasons: List<SeasonSummary>,
     val cast: List<CastMember> = emptyList(),
+    val trailers: List<TrailerItem> = emptyList(),
+    val logoPath: String? = null,
 ) {
+    val logoUrl: String?
+        get() = logoPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" }
+
     val formattedDuration: String?
         get() = when {
             item.isMovie && runtimeMinutes != null && runtimeMinutes > 0 -> {

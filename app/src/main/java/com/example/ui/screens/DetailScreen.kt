@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -586,6 +588,61 @@ fun DetailScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(22.dp))
+                }
+
+                // Official Trailers section — rendered ONLY when real TMDB trailers exist
+                if (detail.trailers.isNotEmpty()) {
+                    item(key = "detail_trailers") {
+                        val openTrailer: (com.example.data.TrailerItem) -> Unit = { trailer ->
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(trailer.youtubeUrl))
+                                context.startActivity(intent)
+                            }.onFailure {
+                                Toast.makeText(context, "Unable to open trailer.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = if (detail.trailers.size == 1) "Trailer" else "Trailers",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        if (detail.trailers.size == 1) {
+                            val trailer = detail.trailers.first()
+                            DetailTrailerCard(
+                                trailer = trailer,
+                                onClick = { openTrailer(trailer) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp)
+                                    .testTag("detail_trailer_0"),
+                            )
+                        } else {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                itemsIndexed(detail.trailers, key = { idx, t -> "trailer_${idx}_${t.key}" }) { idx, trailer ->
+                                    DetailTrailerCard(
+                                        trailer = trailer,
+                                        onClick = { openTrailer(trailer) },
+                                        modifier = Modifier
+                                            .width(248.dp)
+                                            .testTag("detail_trailer_$idx"),
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(22.dp))
+                    }
                 }
 
                 // Real TMDB Cast row matching Strm.dc.html
@@ -1412,3 +1469,96 @@ private fun EpisodeRowItem(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
     }
 }
+
+@Composable
+private fun DetailTrailerCard(
+    trailer: com.example.data.TrailerItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            SubcomposeAsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(trailer.thumbnailUrl)
+                    .crossfade(200)
+                    .build(),
+                contentDescription = trailer.name,
+                contentScale = ContentScale.Crop,
+                loading = {
+                    DelayedNetflikPlaceholder(
+                        modifier = Modifier.fillMaxSize(),
+                        logoFraction = 0.28f,
+                    )
+                },
+                error = {
+                    NetflikImagePlaceholder(
+                        modifier = Modifier.fillMaxSize(),
+                        animated = false,
+                        logoFraction = 0.28f,
+                    )
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.26f)),
+            )
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                modifier = Modifier.size(48.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "Play trailer",
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+            }
+            if (trailer.type.equals("Teaser", ignoreCase = true)) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color.Black.copy(alpha = 0.74f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp),
+                ) {
+                    Text(
+                        text = "TEASER",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+        Text(
+            text = trailer.name,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
+    }
+}
+

@@ -54,34 +54,37 @@ fun NetflikSplashScreen(
         else -> R.drawable.logo_netflik_wordmark_light
     }
 
-    val nScale = remember { Animatable(0.62f) }
-    val nAlpha = remember { Animatable(0f) }
+    val nScale = remember { Animatable(if (isTvMode) 0.88f else 1f) }
+    val nAlpha = remember { Animatable(if (isTvMode) 0.8f else 1f) }
     val wordmarkReveal = remember { Animatable(0f) }
     val zoomExit = remember { Animatable(1f) }
     val splashAlpha = remember { Animatable(1f) }
 
     LaunchedEffect(isTvMode) {
-        launch {
-            nAlpha.animateTo(1f, tween(durationMillis = 360, delayMillis = 60))
-        }
-        launch {
-            nScale.animateTo(1.0f, tween(durationMillis = 560, delayMillis = 60, easing = FastOutSlowInEasing))
+        if (isTvMode) {
+            launch {
+                nAlpha.animateTo(1f, tween(durationMillis = 160))
+            }
+            launch {
+                nScale.animateTo(1.0f, tween(durationMillis = 220, easing = FastOutSlowInEasing))
+            }
+            delay(140)
+        } else {
+            // Brief frame settle so the OS launch drawable hands off seamlessly
+            delay(90)
         }
 
-        delay(560)
-
-        wordmarkReveal.animateTo(1f, tween(durationMillis = 480, easing = FastOutSlowInEasing))
+        wordmarkReveal.animateTo(1f, tween(durationMillis = 320, easing = FastOutSlowInEasing))
 
         // Switch underlying mode behind the solid splash right at full reveal
         onMidpoint?.invoke()
 
-        delay(340)
+        delay(if (isTvMode) 180 else 150)
 
         launch {
-            zoomExit.animateTo(3.4f, tween(durationMillis = 460, easing = FastOutSlowInEasing))
+            zoomExit.animateTo(1.18f, tween(durationMillis = 260, easing = FastOutSlowInEasing))
         }
-        delay(100)
-        splashAlpha.animateTo(0f, tween(durationMillis = 340, easing = FastOutSlowInEasing))
+        splashAlpha.animateTo(0f, tween(durationMillis = 240, easing = FastOutSlowInEasing))
         onFinished()
     }
 

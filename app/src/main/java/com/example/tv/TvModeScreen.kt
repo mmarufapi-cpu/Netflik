@@ -86,6 +86,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -128,7 +129,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import coil.ImageLoader
 import coil.compose.SubcomposeAsyncImage
-import coil.decode.SvgDecoder
+import coil.imageLoader
+import coil.request.ImageRequest
 import com.example.R
 import com.example.ui.components.DelayedNetflikPlaceholder
 import com.example.ui.components.NetflikImagePlaceholder
@@ -161,12 +163,8 @@ fun TvModeScreen(
     onClearRecentSearches: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val svgImageLoader = remember(context) {
-        ImageLoader.Builder(context)
-            .components { add(SvgDecoder.Factory()) }
-            .crossfade(true)
-            .build()
-    }
+    // Reuse the global Application ImageLoader (96MB disk cache, 25% memory cache, User-Agent, redirects, SVG support)
+    val svgImageLoader = context.imageLoader
 
     var selectedTab by rememberSaveable { mutableStateOf(TvTab.LIVE) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -595,14 +593,26 @@ private fun TvLiveFeedTab(
     }
 
     val activeFilterCount = filterState.activeSheetFilterCount
-    val showScrolledDivider = listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8
+    val showScrolledDivider by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8
+        }
+    }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .nestedScroll(scrollConnection),
     ) {
+        val gridCols = when {
+            maxWidth >= 600.dp -> 6
+            maxWidth < 360.dp -> 3
+            else -> 4
+        }
+        val channelRows = remember(filteredChannels, gridCols) {
+            filteredChannels.chunked(gridCols)
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -850,12 +860,16 @@ private fun TvLiveFeedTab(
                         }
                     }
                 } else {
-                    val rows = filteredChannels.chunked(4)
-                    items(rows, key = { row -> "row_${row.first().id}" }) { rowItems ->
+                    items(
+                        items = channelRows,
+                        key = { row -> "row_${row.first().id}" },
+                        contentType = { "tv_channel_row" },
+                    ) { rowItems ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                                .padding(horizontal = 16.dp, vertical = 9.dp)
+                                .animateItem(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             rowItems.forEach { ch ->
@@ -866,7 +880,7 @@ private fun TvLiveFeedTab(
                                     modifier = Modifier.weight(1f),
                                 )
                             }
-                            repeat(4 - rowItems.size) {
+                            repeat(gridCols - rowItems.size) {
                                 Spacer(modifier = Modifier.weight(1f))
                             }
                         }
@@ -1039,8 +1053,8 @@ private fun TvLiveFeedTab(
                             ) {
                                 Text(
                                     text = activeFilterCount.toString(),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp),
                                     color = Color.White,
-                                    fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
@@ -1396,8 +1410,8 @@ internal fun TvChannelGridCell(
                 ) {
                     Text(
                         text = "HD",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 10.sp),
                         color = Color.White,
-                        fontSize = 8.sp,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                     )
@@ -1448,8 +1462,17 @@ internal fun TvChannelLogoCircle(
         contentAlignment = Alignment.Center,
     ) {
         if (!logoUrl.isNullOrBlank()) {
+            val ctx = LocalContext.current
+            val logoRequest = remember(ctx, logoUrl, sizeDp) {
+                val px = (sizeDp * ctx.resources.displayMetrics.density * 1.5f).toInt().coerceIn(96, 256)
+                ImageRequest.Builder(ctx)
+                    .data(logoUrl)
+                    .size(px)
+                    .crossfade(160)
+                    .build()
+            }
             SubcomposeAsyncImage(
-                model = logoUrl,
+                model = logoRequest,
                 imageLoader = imageLoader,
                 contentDescription = channelName,
                 contentScale = ContentScale.Fit,

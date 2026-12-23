@@ -428,7 +428,7 @@ fun PlayerRoute(
         if (isLandscapeFullscreen) {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
         onDispose {}
     }
@@ -436,7 +436,7 @@ fun PlayerRoute(
     DisposableEffect(Unit) {
         onDispose {
             dismissCustomViewIfAny()
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             setImmersive(false)
         }
     }

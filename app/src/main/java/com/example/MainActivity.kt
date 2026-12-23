@@ -404,6 +404,7 @@ private fun NetflikApp(
                             onSaveToken = viewModel::saveTmdbToken,
                             isSavingToken = isSavingToken,
                             tokenError = tokenError,
+                            onLoadTitleLogo = viewModel::getTitleLogoUrl,
                             modifier = Modifier.fillMaxSize(),
                         )
                         MainTab.SEARCH -> SearchScreen(

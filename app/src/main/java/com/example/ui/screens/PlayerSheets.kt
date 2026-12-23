@@ -658,16 +658,20 @@ fun PlayerEpisodesSheet(
                 else -> {
                     LazyColumn(
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(340.dp),
                     ) {
-                        items(episodes, key = { "sheet_ep_${it.seasonNumber}_${it.episodeNumber}" }) { ep ->
+                        items(
+                            count = episodes.size,
+                            key = { idx -> "sheet_ep_${episodes[idx].seasonNumber}_${episodes[idx].episodeNumber}" },
+                        ) { idx ->
+                            val ep = episodes[idx]
                             val isPlayingNow = ep.seasonNumber == activeSeason && ep.episodeNumber == activeEpisode
                             PlayerEpisodeRow(
                                 episode = ep,
                                 isPlayingNow = isPlayingNow,
+                                showDivider = idx < episodes.lastIndex,
                                 onClick = {
                                     onEpisodeSelected(ep.seasonNumber, ep.episodeNumber, episodes.size)
                                     onDismiss()
@@ -748,12 +752,13 @@ fun PlayerEpisodesSection(
                 }
             }
             episodes.isNotEmpty() -> {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    episodes.forEach { ep ->
+                Column {
+                    episodes.forEachIndexed { idx, ep ->
                         val isPlayingNow = ep.seasonNumber == activeSeason && ep.episodeNumber == activeEpisode
                         PlayerEpisodeRow(
                             episode = ep,
                             isPlayingNow = isPlayingNow,
+                            showDivider = idx < episodes.lastIndex,
                             onClick = {
                                 onEpisodeSelected(ep.seasonNumber, ep.episodeNumber, episodes.size)
                             },
@@ -797,20 +802,10 @@ fun PlayerEpisodesSection(
 private fun PlayerEpisodeRow(
     episode: EpisodeItem,
     isPlayingNow: Boolean,
+    showDivider: Boolean,
     onClick: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (isPlayingNow) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainer
-        },
-        border = if (isPlayingNow) {
-            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-        } else {
-            null
-        },
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
@@ -819,14 +814,14 @@ private fun PlayerEpisodeRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
+                .padding(vertical = 12.dp, horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .width(106.dp)
-                    .height(62.dp)
+                    .width(114.dp)
+                    .height(64.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center,
@@ -839,14 +834,14 @@ private fun PlayerEpisodeRow(
                         loading = {
                             DelayedNetflikPlaceholder(
                                 modifier = Modifier.fillMaxSize(),
-                                logoFraction = 0.36f,
+                                logoFraction = 0.34f,
                             )
                         },
                         error = {
                             NetflikImagePlaceholder(
                                 modifier = Modifier.fillMaxSize(),
                                 animated = false,
-                                logoFraction = 0.36f,
+                                logoFraction = 0.34f,
                             )
                         },
                         modifier = Modifier.fillMaxSize(),
@@ -855,7 +850,7 @@ private fun PlayerEpisodeRow(
                     NetflikImagePlaceholder(
                         modifier = Modifier.fillMaxSize(),
                         animated = false,
-                        logoFraction = 0.36f,
+                        logoFraction = 0.34f,
                     )
                 }
                 Box(
@@ -863,7 +858,7 @@ private fun PlayerEpisodeRow(
                         .size(28.dp)
                         .clip(CircleShape)
                         .background(
-                            if (isPlayingNow) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.62f)
+                            if (isPlayingNow) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.56f),
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -871,7 +866,16 @@ private fun PlayerEpisodeRow(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+                if (isPlayingNow) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                            .background(MaterialTheme.colorScheme.primary),
                     )
                 }
             }
@@ -887,20 +891,12 @@ private fun PlayerEpisodeRow(
                     Text(
                         text = "${episode.episodeNumber}. ${episode.name.ifBlank { "Episode ${episode.episodeNumber}" }}",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = if (isPlayingNow) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isPlayingNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (isPlayingNow) {
-                        Text(
-                            text = stringResource(R.string.label_playing),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
                 }
                 if (episode.overview.isNotBlank()) {
                     Text(
@@ -911,14 +907,33 @@ private fun PlayerEpisodeRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (episode.runtime != null && episode.runtime > 0) {
-                    Text(
-                        text = "${episode.runtime}m",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (isPlayingNow) {
+                        Text(
+                            text = stringResource(R.string.label_playing),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    if (episode.runtime != null && episode.runtime > 0) {
+                        Text(
+                            text = "${episode.runtime}m",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
+        }
+        if (showDivider) {
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                thickness = 0.5.dp,
+            )
         }
     }
 }

@@ -96,6 +96,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Size
@@ -154,6 +155,7 @@ fun HomeScreen(
     onSaveToken: (String) -> Unit,
     isSavingToken: Boolean = false,
     tokenError: String? = null,
+    onLoadTitleLogo: suspend (MediaItem) -> String? = { null },
     modifier: Modifier = Modifier,
 ) {
     AnimatedContent(
@@ -366,6 +368,7 @@ fun HomeScreen(
                                 onSearchTap = onSearchTap,
                                 onOpenTvMode = onOpenTvMode,
                                 onOpenTokenDialog = onOpenTokenDialog,
+                                onLoadTitleLogo = onLoadTitleLogo,
                             )
                         }
 
@@ -812,6 +815,7 @@ private fun NetflikHeroSection(
     onSearchTap: () -> Unit,
     onOpenTvMode: () -> Unit,
     onOpenTokenDialog: () -> Unit,
+    onLoadTitleLogo: suspend (MediaItem) -> String? = { null },
 ) {
     var showMoreDropdown by remember { mutableStateOf(false) }
     var activeHeroItem by remember(filterKey, items) { mutableStateOf(items.firstOrNull()) }
@@ -1266,6 +1270,22 @@ private fun NetflikHeroSection(
             }
         }
 
+        // Cache logo URLs per media item key so swiping back never flickers or re-fetches
+        val heroLogoMap = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
+        LaunchedEffect(activeHeroItem?.uniqueKey, items) {
+            val active = activeHeroItem ?: return@LaunchedEffect
+            if (active.uniqueKey !in heroLogoMap) {
+                val url = runCatching { onLoadTitleLogo(active) }.getOrNull()
+                heroLogoMap[active.uniqueKey] = url.orEmpty()
+            }
+            // Gently prefetch next slide's title logo for seamless transitions
+            val next = items.getOrNull((activeHeroIndex + 1) % items.size.coerceAtLeast(1))
+            if (next != null && next.uniqueKey !in heroLogoMap) {
+                val url = runCatching { onLoadTitleLogo(next) }.getOrNull()
+                heroLogoMap[next.uniqueKey] = url.orEmpty()
+            }
+        }
+
         if (currentItem != null) {
             val isCompactHero = heroHeight < 430.dp
             AnimatedContent(
@@ -1281,22 +1301,42 @@ private fun NetflikHeroSection(
                     .fillMaxWidth()
                     .padding(start = 24.dp, end = 24.dp, bottom = if (isCompactHero) 38.dp else 46.dp),
             ) { (displayItem, displayLabel) ->
+                val displayLogoUrl = heroLogoMap[displayItem.uniqueKey]?.takeIf { it.isNotBlank() }
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(if (isCompactHero) 6.dp else 10.dp),
                 ) {
-                    Text(
-                        text = displayItem.title.uppercase(),
-                        style = (if (isCompactHero) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displayLarge).copy(
-                            fontFamily = CinemaDisplay,
-                            letterSpacing = if (isCompactHero) 1.0.sp else 1.4.sp,
-                        ),
-                        color = Color.White,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    val fallbackTitle: @Composable () -> Unit = {
+                        Text(
+                            text = displayItem.title.uppercase(),
+                            style = (if (isCompactHero) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displayLarge).copy(
+                                fontFamily = CinemaDisplay,
+                                letterSpacing = if (isCompactHero) 1.0.sp else 1.4.sp,
+                            ),
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (!displayLogoUrl.isNullOrBlank()) {
+                        SubcomposeAsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current)
+                                .data(displayLogoUrl)
+                                .crossfade(220)
+                                .build(),
+                            contentDescription = displayItem.title,
+                            contentScale = ContentScale.Fit,
+                            loading = { fallbackTitle() },
+                            error = { fallbackTitle() },
+                            modifier = Modifier
+                                .fillMaxWidth(0.74f)
+                                .height(if (isCompactHero) 54.dp else 72.dp),
+                        )
+                    } else {
+                        fallbackTitle()
+                    }
 
                     Text(
                         text = displayLabel,

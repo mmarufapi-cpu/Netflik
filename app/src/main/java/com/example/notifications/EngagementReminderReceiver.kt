@@ -171,7 +171,7 @@ class EngagementReminderReceiver : BroadcastReceiver() {
         const val EXTRA_OPEN_TV_MODE = "extra_open_tv_mode"
         private const val REMINDER_NOTIF_ID = 7001
         private const val NETFLIK_RED = 0xFFE50914.toInt()
-        private const val MIN_GAP_AFTER_OPEN_MS = 18L * 60L * 60L * 1000L
+        private const val MIN_GAP_AFTER_OPEN_MS = 8L * 60L * 60L * 1000L
 
         private val PROMPTS = listOf(
             ReminderPrompt(
@@ -195,7 +195,7 @@ class EngagementReminderReceiver : BroadcastReceiver() {
             ReminderPrompt(
                 subLabel = "Trending",
                 title = "New titles are climbing today",
-                body = "See what everyone is watching across movies and series.",
+                body = "Check out official trailers and what everyone is watching right now.",
                 target = ReminderTarget.HOME,
             ),
             ReminderPrompt(
@@ -203,6 +203,12 @@ class EngagementReminderReceiver : BroadcastReceiver() {
                 title = "Watching on the go?",
                 body = "Check your saved downloads or grab something for later.",
                 target = ReminderTarget.DOWNLOADS,
+            ),
+            ReminderPrompt(
+                subLabel = "Fresh picks",
+                title = "Something great is playing",
+                body = "Explore top-rated movies, series, and live channels in seconds.",
+                target = ReminderTarget.HOME,
             ),
         )
     }
@@ -215,21 +221,35 @@ object EngagementReminderScheduler {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
         val pending = reminderPendingIntent(context)
 
-        // Fire around 7:30 PM local time once a day (next evening if already past)
+        // Fire roughly every 12 hours starting at the next 10:00 AM or 8:00 PM local slot
         val cal = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 19)
-            set(Calendar.MINUTE, 30)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= System.currentTimeMillis() + 60_000L) {
-                add(Calendar.DAY_OF_YEAR, 1)
+            val nowMs = System.currentTimeMillis()
+            val morning = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 10)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val evening = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 20)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            timeInMillis = when {
+                morning.timeInMillis > nowMs + 60_000L -> morning.timeInMillis
+                evening.timeInMillis > nowMs + 60_000L -> evening.timeInMillis
+                else -> {
+                    morning.add(Calendar.DAY_OF_YEAR, 1)
+                    morning.timeInMillis
+                }
             }
         }
 
         alarmManager.setInexactRepeating(
             AlarmManager.RTC_WAKEUP,
             cal.timeInMillis,
-            AlarmManager.INTERVAL_DAY,
+            AlarmManager.INTERVAL_HALF_DAY,
             pending,
         )
     }

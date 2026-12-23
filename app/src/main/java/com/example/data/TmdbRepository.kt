@@ -1623,9 +1623,60 @@ class TmdbRepository(
         )
     }
 
+    private val titleLogoCache = ConcurrentHashMap<String, String>()
+
+    suspend fun getTitleLogoUrl(mediaType: String, id: Int): String? {
+        val safeType = if (mediaType == "tv") "tv" else "movie"
+        val cacheKey = "${safeType}_$id"
+        titleLogoCache[cacheKey]?.let { cached ->
+            return cached.ifEmpty { null }
+        }
+        return when (val res = tmdbFetch("/$safeType/$id/images?include_image_language=en,null")) {
+            is ApiResult.Success -> {
+                val bestPath = pickBestLogoPath(res.data)
+                titleLogoCache[cacheKey] = bestPath.orEmpty()
+                bestPath?.let { "https://image.tmdb.org/t/p/w500$it" }
+            }
+            else -> null
+        }
+    }
+
+    private fun pickBestLogoPath(imagesObj: JSONObject?): String? {
+        val logos = imagesObj?.optJSONArray("logos") ?: return null
+        var bestPath: String? = null
+        var bestScore = -1.0
+        for (i in 0 until logos.length()) {
+            val logo = logos.optJSONObject(i) ?: continue
+            val path = logo.optString("file_path").takeIf { it.isNotBlank() && it != "null" } ?: continue
+            val lower = path.lowercase()
+            if (lower.endsWith(".svg")) continue
+            val lang = logo.optString("iso_639_1").takeIf { it.isNotBlank() && it != "null" }
+            val width = logo.optInt("width", 0)
+            val height = logo.optInt("height", 0)
+            if (width < 80 || height <= 0) continue
+            val aspect = width.toDouble() / height.toDouble()
+            // Avoid super-tall square icons; prefer crisp horizontal wordmark logos
+            if (aspect < 1.05 || aspect > 8.5) continue
+            val langBonus = when (lang) {
+                "en" -> 100.0
+                null -> 60.0
+                else -> 10.0
+            }
+            val voteBonus = logo.optDouble("vote_average", 0.0) * 2.0
+            val sizeBonus = (width.coerceAtMost(1200) / 100.0)
+            val score = langBonus + voteBonus + sizeBonus
+            if (score > bestScore) {
+                bestScore = score
+                bestPath = path
+            }
+        }
+        return bestPath
+    }
+
     suspend fun getMediaDetail(mediaType: String, id: Int): ApiResult<MediaDetail> {
         val safeType = if (mediaType == "tv") "tv" else "movie"
-        return when (val result = tmdbFetch("/$safeType/$id?append_to_response=external_ids,credits")) {
+        val endpoint = "/$safeType/$id?append_to_response=external_ids,credits,videos,images&include_image_language=en,null"
+        return when (val result = tmdbFetch(endpoint)) {
             is ApiResult.MissingToken -> ApiResult.MissingToken
             is ApiResult.Error -> ApiResult.Error(result.message)
             is ApiResult.Success -> {
@@ -1665,6 +1716,34 @@ class TmdbRepository(
                     }
                 }
 
+                val videosArray = obj.optJSONObject("videos")?.optJSONArray("results") ?: JSONArray()
+                val trailers = buildList {
+                    for (i in 0 until videosArray.length()) {
+                        val v = videosArray.optJSONObject(i) ?: continue
+                        val site = v.optString("site").orEmpty()
+                        val type = v.optString("type").orEmpty()
+                        val key = v.optString("key").takeIf { it.isNotBlank() && it != "null" } ?: continue
+                        if (!site.equals("YouTube", ignoreCase = true)) continue
+                        if (!type.equals("Trailer", ignoreCase = true) && !type.equals("Teaser", ignoreCase = true)) continue
+                        val name = v.optString("name").ifBlank { type }
+                        add(
+                            TrailerItem(
+                                key = key,
+                                name = name,
+                                site = site,
+                                type = type,
+                                official = v.optBoolean("official", false),
+                            )
+                        )
+                    }
+                }.sortedWith(
+                    compareByDescending<TrailerItem> { it.type.equals("Trailer", ignoreCase = true) }
+                        .thenByDescending { it.official }
+                ).distinctBy { it.key }.take(6)
+
+                val logoPath = pickBestLogoPath(obj.optJSONObject("images"))
+                titleLogoCache["${safeType}_$id"] = logoPath.orEmpty()
+
                 val runtime = if (safeType == "movie") {
                     obj.optInt("runtime").takeIf { it > 0 }
                 } else {
@@ -1703,6 +1782,8 @@ class TmdbRepository(
                         imdbId = imdbId,
                         seasons = seasons,
                         cast = cast,
+                        trailers = trailers,
+                        logoPath = logoPath,
                     )
                 )
             }

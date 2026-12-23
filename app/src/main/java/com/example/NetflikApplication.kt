@@ -1,23 +1,58 @@
 package com.example
 
 import android.app.Application
+import androidx.core.content.ContextCompat
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.SvgDecoder
 import coil.disk.DiskCache
+import coil.imageLoader
 import coil.memory.MemoryCache
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.example.download.HlsMovieDownloader
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 /**
- * Configures a reliable global Coil ImageLoader (ARGB_8888, proper timeouts & User-Agent)
- * so TMDB posters, episode stills, cast photos, and SVG channel logos load consistently.
+ * Configures a reliable global Coil ImageLoader (proper timeouts, redirects & User-Agent)
+ * so TMDB posters, episode stills, cast photos, and SVG/PNG channel logos load consistently,
+ * and pre-warms lightweight UI-only brand drawables at launch for instant rendering.
  */
 class NetflikApplication : Application(), ImageLoaderFactory {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
         HlsMovieDownloader.init(this)
+        prewarmUiBrandAssets()
+    }
+
+    private fun prewarmUiBrandAssets() {
+        val drawables = listOf(
+            R.drawable.logo_netflik_n,
+            R.drawable.logo_netflik_wordmark,
+            R.drawable.logo_netflik_wordmark_light,
+            R.drawable.logo_netflik_tv,
+            R.drawable.logo_netflik_tv_light,
+        )
+        appScope.launch {
+            drawables.forEach { resId ->
+                runCatching { ContextCompat.getDrawable(this@NetflikApplication, resId) }
+                runCatching {
+                    val req = ImageRequest.Builder(this@NetflikApplication)
+                        .data(resId)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.DISABLED)
+                        .build()
+                    imageLoader.enqueue(req)
+                }
+            }
+        }
     }
 
     override fun newImageLoader(): ImageLoader {

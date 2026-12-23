@@ -170,7 +170,7 @@ fun TvPlayerScreen(
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             insetsController?.hide(WindowInsetsCompat.Type.systemBars())
         } else {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             insetsController?.show(WindowInsetsCompat.Type.systemBars())
         }
         onDispose { }
@@ -190,7 +190,7 @@ fun TvPlayerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             activity?.window?.let { win ->
                 WindowCompat.getInsetsController(win, win.decorView)
                     .show(WindowInsetsCompat.Type.systemBars())
@@ -376,6 +376,7 @@ fun TvPlayerScreen(
     val allGridChannels = remember(channel.id, allChannels) {
         allChannels.filter { it.id != channel.id }.take(40)
     }
+    val allGridRows = remember(allGridChannels) { allGridChannels.chunked(4) }
 
     val videoSurface: @Composable (Modifier) -> Unit = { boxMod ->
         Box(
@@ -851,8 +852,11 @@ fun TvPlayerScreen(
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
                     )
                 }
-                val rows = allGridChannels.chunked(4)
-                items(rows, key = { row -> "grid_${row.first().id}" }) { rowItems ->
+                items(
+                    items = allGridRows,
+                    key = { row -> "grid_${row.first().id}" },
+                    contentType = { "tv_player_grid_row" },
+                ) { rowItems ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -912,10 +916,9 @@ private fun LivePillBadge() {
             )
             Text(
                 text = stringResource(R.string.tv_live_badge),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.8.sp),
                 color = Color.White,
-                fontSize = 10.sp,
                 fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 0.8.sp,
             )
         }
     }
