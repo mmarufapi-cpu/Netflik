@@ -161,7 +161,7 @@ fun WatchlistScreen(
                         LibraryEmptyText(stringResource(R.string.library_empty_saved))
                     } else {
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
+                            columns = GridCells.Adaptive(minSize = 148.dp),
                             contentPadding = PaddingValues(bottom = 120.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -187,7 +187,7 @@ fun WatchlistScreen(
                         LibraryEmptyText(stringResource(R.string.library_empty_history))
                     } else {
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
+                            columns = GridCells.Adaptive(minSize = 148.dp),
                             contentPadding = PaddingValues(bottom = 120.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),

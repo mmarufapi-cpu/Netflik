@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -79,6 +80,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -96,7 +98,6 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Size
@@ -158,7 +159,6 @@ fun HomeScreen(
     onSaveToken: (String) -> Unit,
     isSavingToken: Boolean = false,
     tokenError: String? = null,
-    onLoadTitleLogo: suspend (MediaItem) -> String? = { null },
     modifier: Modifier = Modifier,
 ) {
     AnimatedContent(
@@ -208,7 +208,6 @@ fun HomeScreen(
                 val isHeroOnScreen by remember {
                     derivedStateOf { listState.firstVisibleItemIndex == 0 }
                 }
-                val discoverRows = remember(discoverItems) { discoverItems.chunked(3) }
                 val scope = rememberCoroutineScope()
                 val density = LocalDensity.current
 
@@ -357,13 +356,22 @@ fun HomeScreen(
                 ) {
                     // Give the hero generous cinematic vertical presence without cropping the bottom artwork
                     val isPortraitHero = maxWidth < 600.dp && maxHeight >= maxWidth * 1.15f
+                    val discoverCols = when {
+                        maxWidth >= 1080.dp -> 6
+                        maxWidth >= 820.dp -> 5
+                        maxWidth >= 560.dp -> 4
+                        else -> 3
+                    }
+                    val discoverRows = remember(discoverItems, discoverCols) {
+                        discoverItems.chunked(discoverCols)
+                    }
                     val heroHeight = remember(maxWidth, maxHeight, isPortraitHero) {
                         if (isPortraitHero) {
                             val byHeight = maxHeight * 0.70f
                             val byWidth = maxWidth * 1.50f
                             minOf(byHeight, byWidth).coerceIn(480.dp, 680.dp)
                         } else {
-                            (maxHeight * 0.78f).coerceIn(280.dp, 580.dp)
+                            (maxHeight * 0.72f).coerceIn(240.dp, 540.dp)
                         }
                     }
 
@@ -391,7 +399,6 @@ fun HomeScreen(
                                 onSearchTap = onSearchTap,
                                 onOpenTvMode = onOpenTvMode,
                                 onOpenTokenDialog = onOpenTokenDialog,
-                                onLoadTitleLogo = onLoadTitleLogo,
                                 autoRotateEnabled = isLifecycleResumed && isHeroOnScreen,
                             )
                         }
@@ -743,7 +750,7 @@ fun HomeScreen(
                                             modifier = Modifier.weight(1f),
                                         )
                                     }
-                                    repeat(3 - rowItems.size) {
+                                    repeat(discoverCols - rowItems.size) {
                                         Spacer(modifier = Modifier.weight(1f))
                                     }
                                 }
@@ -930,7 +937,6 @@ private fun NetflikHeroSection(
     onSearchTap: () -> Unit,
     onOpenTvMode: () -> Unit,
     onOpenTokenDialog: () -> Unit,
-    onLoadTitleLogo: suspend (MediaItem) -> String? = { null },
     autoRotateEnabled: Boolean = true,
 ) {
     var showMoreDropdown by remember { mutableStateOf(false) }
@@ -1386,23 +1392,15 @@ private fun NetflikHeroSection(
             }
         }
 
-        // Cache logo URLs per media item key so swiping back never flickers or re-fetches
-        val heroLogoMap = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
-        LaunchedEffect(activeHeroItem?.uniqueKey, items) {
-            val active = activeHeroItem ?: return@LaunchedEffect
-            if (active.uniqueKey !in heroLogoMap) {
-                val url = runCatching { onLoadTitleLogo(active) }.getOrNull()
-                heroLogoMap[active.uniqueKey] = url.orEmpty()
-            }
-            val next = items.getOrNull((activeHeroIndex + 1) % items.size.coerceAtLeast(1))
-            if (next != null && next.uniqueKey !in heroLogoMap) {
-                val url = runCatching { onLoadTitleLogo(next) }.getOrNull()
-                heroLogoMap[next.uniqueKey] = url.orEmpty()
-            }
-        }
-
         if (currentItem != null) {
             val isCompactHero = heroHeight < 430.dp
+            val titleShadow = remember {
+                Shadow(
+                    color = Color.Black.copy(alpha = 0.72f),
+                    offset = Offset(0f, 3f),
+                    blurRadius = 10f,
+                )
+            }
             AnimatedContent(
                 targetState = currentItem to heroLabel,
                 transitionSpec = {
@@ -1414,41 +1412,27 @@ private fun NetflikHeroSection(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(start = 24.dp, end = 24.dp, bottom = if (isCompactHero) 38.dp else 46.dp),
+                    .widthIn(max = 580.dp)
+                    .padding(start = 24.dp, end = 24.dp, bottom = if (isCompactHero) 36.dp else 46.dp),
             ) { (displayItem, displayLabel) ->
-                val displayLogoUrl = heroLogoMap[displayItem.uniqueKey]?.takeIf { it.isNotBlank() }
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(if (isCompactHero) 6.dp else 10.dp),
                 ) {
-                    val fallbackTitle: @Composable () -> Unit = {
-                        Text(
-                            text = displayItem.title.uppercase(),
-                            style = if (isCompactHero) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displayLarge,
-                            color = Color.White,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (!displayLogoUrl.isNullOrBlank()) {
-                        SubcomposeAsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(displayLogoUrl)
-                                .crossfade(220)
-                                .build(),
-                            contentDescription = displayItem.title,
-                            contentScale = ContentScale.Fit,
-                            loading = { fallbackTitle() },
-                            error = { fallbackTitle() },
-                            modifier = Modifier
-                                .fillMaxWidth(0.74f)
-                                .height(if (isCompactHero) 54.dp else 72.dp),
-                        )
+                    val baseTitleStyle = if (isCompactHero) {
+                        MaterialTheme.typography.headlineLarge
                     } else {
-                        fallbackTitle()
+                        MaterialTheme.typography.displayLarge
                     }
+                    Text(
+                        text = displayItem.title.uppercase(),
+                        style = baseTitleStyle.copy(shadow = titleShadow),
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
 
                     Text(
                         text = displayLabel,

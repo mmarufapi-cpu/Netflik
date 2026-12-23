@@ -30,9 +30,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -405,7 +407,6 @@ private fun NetflikApp(
                             onSaveToken = viewModel::saveTmdbToken,
                             isSavingToken = isSavingToken,
                             tokenError = tokenError,
-                            onLoadTitleLogo = viewModel::getTitleLogoUrl,
                             modifier = Modifier.fillMaxSize(),
                         )
                         MainTab.SEARCH -> SearchScreen(
@@ -470,10 +471,17 @@ private fun NetflikApp(
             }
 
             if (useNavRail) {
-                Row(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                ) {
                     NavigationRail(
                         containerColor = navBarBg,
-                        modifier = Modifier.fillMaxHeight(),
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .statusBarsPadding()
+                            .displayCutoutPadding(),
                     ) {
                         mainDestinations.forEach { dest ->
                             val selected = selectedTab == dest.tab

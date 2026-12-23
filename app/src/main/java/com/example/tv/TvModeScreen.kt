@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,6 +43,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -390,10 +392,17 @@ fun TvModeScreen(
             }
 
             if (useNavRail) {
-                Row(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background),
+                ) {
                     NavigationRail(
                         containerColor = navBarBg,
-                        modifier = Modifier.fillMaxHeight(),
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .statusBarsPadding()
+                            .displayCutoutPadding(),
                     ) {
                         TvTab.entries.forEach { tab ->
                             val selected = selectedTab == tab
@@ -622,6 +631,7 @@ private fun TvLiveFeedTab(
             .nestedScroll(scrollConnection),
     ) {
         val gridCols = when {
+            maxWidth >= 960.dp -> 8
             maxWidth >= 600.dp -> 6
             maxWidth < 360.dp -> 3
             else -> 4
@@ -1545,152 +1555,396 @@ private fun TvFavoritesTab(
     onChannelClick: (TvChannel) -> Unit,
     onRemoveFavorite: (String) -> Unit,
 ) {
+    val isDark = LocalIsDarkTheme.current
+    val categories = remember(channels) {
+        val cats = channels
+            .mapNotNull { it.category.trim().takeIf { c -> c.isNotBlank() } }
+            .distinct()
+            .sorted()
+        if (cats.size >= 2) listOf("All") + cats else emptyList()
+    }
+    var selectedCategory by remember(categories) {
+        mutableStateOf("All")
+    }
+    val visibleChannels = remember(channels, selectedCategory) {
+        if (selectedCategory == "All" || categories.isEmpty()) channels
+        else channels.filter { it.category.equals(selectedCategory, ignoreCase = true) }
+    }
     val favListState = rememberLazyListState()
-    LazyColumn(
-        state = favListState,
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 124.dp),
     ) {
-        item(key = "fav_header") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 14.dp),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = stringResource(R.string.tv_favorites_title),
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                if (channels.isNotEmpty()) {
-                    Text(
-                        text = "${channels.size} saved",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 4.dp),
-                    )
-                }
-            }
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                thickness = 0.5.dp,
-            )
+        val cols = when {
+            maxWidth >= 960.dp -> 4
+            maxWidth >= 680.dp -> 3
+            maxWidth >= 360.dp -> 2
+            else -> 1
         }
-
-        if (channels.isEmpty()) {
-            item(key = "fav_empty") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 96.dp, horizontal = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.StarOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                        modifier = Modifier.size(40.dp),
-                    )
-                    Text(
-                        text = "No saved channels",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Text(
-                        text = stringResource(R.string.tv_empty_favorites),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
+        val rows = remember(visibleChannels, cols) {
+            visibleChannels.chunked(cols)
+        }
+        val cardBg = if (isDark) {
+            MaterialTheme.colorScheme.surfaceContainerLow
         } else {
-            items(
-                items = channels,
-                key = { "fav_${it.id}" },
-                contentType = { "tv_fav_row" },
-            ) { ch ->
-                val rowKey = "fav_${ch.id}"
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        }
+        val cardBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.45f else 0.7f)
+
+        LazyColumn(
+            state = favListState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 124.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "fav_header") {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .scrollRevealItem(
-                            listState = favListState,
-                            itemKey = rowKey,
-                            enabled = true,
-                            topFadeHeightFraction = 0.14f,
-                            bottomRevealFraction = 0.18f,
-                            maxShiftPx = 20f,
-                        )
-                        .clickable { onChannelClick(ch) }
-                        .animateItem(),
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Box {
-                            TvChannelLogoCircle(
-                                logoUrl = ch.logoUrl,
-                                channelName = ch.name,
-                                imageLoader = imageLoader,
-                                sizeDp = 50,
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.background)
-                                    .padding(1.5.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary),
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = ch.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Medium,
+                                text = stringResource(R.string.tv_favorites_title),
+                                style = MaterialTheme.typography.displaySmall,
                                 color = MaterialTheme.colorScheme.onBackground,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
-                            if (ch.metaLine.isNotBlank()) {
+                            if (channels.isNotEmpty()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary),
+                                    )
+                                    Text(
+                                        text = if (channels.size == 1) "1 saved channel" else "${channels.size} saved channels",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (channels.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(0.5.dp, cardBorder),
+                            ) {
                                 Text(
-                                    text = ch.metaLine,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    text = "${visibleChannels.size}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 )
                             }
                         }
-                        IconButton(onClick = { onRemoveFavorite(ch.id) }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = "Remove favorite",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
+                    }
+
+                    if (categories.isNotEmpty()) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            items(categories, key = { "fav_cat_$it" }) { cat ->
+                                val selected = selectedCategory == cat
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onBackground
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    },
+                                    border = if (selected) null else BorderStroke(0.5.dp, cardBorder),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable { selectedCategory = cat }
+                                        .testTag("tv_fav_filter_${cat.lowercase()}"),
+                                ) {
+                                    Text(
+                                        text = cat,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.background
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (channels.isEmpty()) {
+                item(key = "fav_empty") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 84.dp, horizontal = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(0.5.dp, cardBorder),
+                            modifier = Modifier.size(64.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.StarOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(30.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = "No saved channels",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            text = stringResource(R.string.tv_empty_favorites),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.widthIn(max = 320.dp),
+                        )
+                    }
+                }
+            } else {
+                items(
+                    items = rows,
+                    key = { row -> "fav_row_${row.first().id}" },
+                    contentType = { "tv_fav_deck_row" },
+                ) { rowItems ->
+                    val rowKey = "fav_row_${rowItems.first().id}"
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .scrollRevealItem(
+                                listState = favListState,
+                                itemKey = rowKey,
+                                enabled = true,
+                                topFadeHeightFraction = 0.14f,
+                                bottomRevealFraction = 0.16f,
+                                maxShiftPx = 18f,
+                            )
+                            .animateItem(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        rowItems.forEach { ch ->
+                            TvFavoriteChannelCard(
+                                channel = ch,
+                                imageLoader = imageLoader,
+                                cardBg = cardBg,
+                                cardBorder = cardBorder,
+                                onClick = { onChannelClick(ch) },
+                                onRemoveFavorite = { onRemoveFavorite(ch.id) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(cols - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvFavoriteChannelCard(
+    channel: TvChannel,
+    imageLoader: ImageLoader,
+    cardBg: Color,
+    cardBorder: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+    onRemoveFavorite: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isDark = LocalIsDarkTheme.current
+    val logoFallbackBg = if (isDark) Color(0xFF1F1F24) else Color(0xFFF3F3F5)
+    val subtitleText = remember(channel.category, channel.country, channel.language) {
+        listOfNotNull(
+            channel.category.takeIf { it.isNotBlank() },
+            channel.country.takeIf { it.isNotBlank() },
+        ).joinToString(" · ").ifBlank { channel.language }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = cardBg,
+        border = BorderStroke(0.75.dp, cardBorder),
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag("tv_fav_card_${channel.id}"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (!channel.logoUrl.isNullOrBlank()) Color.White else logoFallbackBg)
+                            .border(0.5.dp, cardBorder, RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (!channel.logoUrl.isNullOrBlank()) {
+                            val ctx = LocalContext.current
+                            val logoRequest = remember(ctx, channel.logoUrl) {
+                                val px = (50 * ctx.resources.displayMetrics.density * 1.6f).toInt().coerceIn(96, 256)
+                                ImageRequest.Builder(ctx)
+                                    .data(channel.logoUrl)
+                                    .size(px)
+                                    .crossfade(160)
+                                    .build()
+                            }
+                            SubcomposeAsyncImage(
+                                model = logoRequest,
+                                imageLoader = imageLoader,
+                                contentDescription = channel.name,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(6.dp),
+                                error = {
+                                    NetflikImagePlaceholder(
+                                        modifier = Modifier.fillMaxSize(),
+                                        animated = false,
+                                        logoFraction = 0.42f,
+                                    )
+                                },
+                                loading = {
+                                    DelayedNetflikPlaceholder(
+                                        modifier = Modifier.fillMaxSize(),
+                                        logoFraction = 0.40f,
+                                    )
+                                },
+                            )
+                        } else {
+                            NetflikImagePlaceholder(
+                                modifier = Modifier.fillMaxSize(),
+                                animated = false,
+                                logoFraction = 0.40f,
                             )
                         }
                     }
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                        thickness = 0.5.dp,
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(cardBg)
+                            .padding(2.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
                     )
+                }
+
+                IconButton(
+                    onClick = onRemoveFavorite,
+                    modifier = Modifier.testTag("tv_fav_remove_${channel.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = "Remove favorite",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = channel.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitleText.isNotBlank()) {
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            if (channel.hasHd || channel.hasBackupLinks) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (channel.hasHd) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        ) {
+                            Text(
+                                text = "HD",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    if (channel.hasBackupLinks) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                        ) {
+                            Text(
+                                text = "${channel.streams.size} streams",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1707,11 +1961,17 @@ private fun TvSettingsTab(
 ) {
     val isDark = LocalIsDarkTheme.current
     var showShareDialog by remember { mutableStateOf(false) }
-    LazyColumn(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 720.dp),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 124.dp),
     ) {
         item(key = "tv_settings_header") {
@@ -1841,6 +2101,7 @@ private fun TvSettingsTab(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
             }
         }
+    }
     }
 
     if (showShareDialog) {

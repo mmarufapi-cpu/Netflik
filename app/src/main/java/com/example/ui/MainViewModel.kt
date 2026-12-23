@@ -1261,7 +1261,4 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
-
-    suspend fun getTitleLogoUrl(item: MediaItem): String? =
-        tmdbRepository.getTitleLogoUrl(item.mediaType, item.id)
 }

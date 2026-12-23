@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -336,19 +338,36 @@ fun DetailScreen(
                 }
             }
 
-            LazyColumn(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(bottom = 40.dp),
+                    .background(MaterialTheme.colorScheme.background),
             ) {
-                item(key = "detail_hero") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(410.dp),
-                    ) {
+                val isShortLandscape = maxWidth > maxHeight && maxHeight < 520.dp
+                val detailHeroHeight = if (isShortLandscape) {
+                    (maxHeight * 0.56f).coerceIn(190.dp, 290.dp)
+                } else {
+                    410.dp.coerceAtMost((maxHeight * 0.54f).coerceAtLeast(280.dp))
+                }
+                val recCols = when {
+                    maxWidth >= 900.dp -> 6
+                    maxWidth >= 600.dp -> 4
+                    else -> 3
+                }
+                val bodyMaxWidth = if (maxWidth >= 840.dp) 820.dp else maxWidth
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding(),
+                    contentPadding = PaddingValues(bottom = 40.dp),
+                ) {
+                    item(key = "detail_hero") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(detailHeroHeight),
+                        ) {
                         SubcomposeAsyncImage(
                             model = item.backdropUrl ?: fallbackItem.backdropUrl ?: item.posterUrl,
                             contentDescription = item.title,
@@ -397,7 +416,8 @@ fun DetailScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
+                            .padding(horizontal = 20.dp)
+                            .widthIn(max = bodyMaxWidth),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
@@ -693,12 +713,12 @@ fun DetailScreen(
                                     .testTag("recommendations_shimmer"),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                repeat(2) {
+                                repeat(if (recCols >= 6) 1 else 2) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        repeat(3) {
+                                        repeat(recCols) {
                                             Box(
                                                 modifier = Modifier
                                                     .weight(1f)
@@ -715,7 +735,8 @@ fun DetailScreen(
                                 modifier = Modifier.padding(horizontal = 20.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                state.recommendations.take(6).chunked(3).forEach { rowItems ->
+                                val visibleRecs = state.recommendations.take(if (recCols == 4) 8 else 6)
+                                visibleRecs.chunked(recCols).forEach { rowItems ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -777,7 +798,7 @@ fun DetailScreen(
                                                 )
                                             }
                                         }
-                                        repeat(3 - rowItems.size) {
+                                        repeat(recCols - rowItems.size) {
                                             Spacer(modifier = Modifier.weight(1f))
                                         }
                                     }
@@ -935,6 +956,7 @@ fun DetailScreen(
                         }
                     }
                 }
+            }
             }
         }
     }
