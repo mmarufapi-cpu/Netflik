@@ -121,6 +121,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val viewModel: MainViewModel = viewModel()
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+            val appearanceConfig by viewModel.appearanceConfig.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val resolvedDarkTheme = when (themeMode.lowercase()) {
                 "light" -> false
@@ -131,7 +132,10 @@ class MainActivity : ComponentActivity() {
             val openDownloads by pendingOpenDownloadsState
             val openTv by pendingOpenTvState
             val openHome by pendingOpenHomeState
-            StreambertTheme(darkTheme = resolvedDarkTheme) {
+            StreambertTheme(
+                darkTheme = resolvedDarkTheme,
+                appearance = appearanceConfig.copy(themeMode = themeMode),
+            ) {
                 NetflikApp(
                     viewModel = viewModel,
                     pendingDeepLink = deepLink,
@@ -229,6 +233,7 @@ private fun NetflikApp(
     val autoplayNext by viewModel.autoplayNext.collectAsStateWithLifecycle()
     val profileIndex by viewModel.profileIndex.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val appearanceConfig by viewModel.appearanceConfig.collectAsStateWithLifecycle()
     val tvUiState by viewModel.tvUiState.collectAsStateWithLifecycle()
     val isRefreshingTv by viewModel.isRefreshingTv.collectAsStateWithLifecycle()
     val tvFavorites by viewModel.tvFavorites.collectAsStateWithLifecycle()
@@ -361,6 +366,7 @@ private fun NetflikApp(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
+        if (!isTvMode) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavRail = maxWidth >= 600.dp
 
@@ -462,6 +468,15 @@ private fun NetflikApp(
                             onOpenTvMode = { modeTransitionTargetTv = true },
                             remindersEnabled = remindersEnabled,
                             onToggleReminders = viewModel::setRemindersEnabled,
+                            appearanceConfig = appearanceConfig.copy(themeMode = themeMode),
+                            onSelectAppFont = viewModel::setAppFont,
+                            onSelectHeroFont = viewModel::setHeroFont,
+                            onSelectHeroTitleMode = viewModel::setHeroTitleMode,
+                            onSelectAccentColor = viewModel::setAccentColor,
+                            onSelectTextScale = viewModel::setTextScale,
+                            onToggleScrollAnimations = viewModel::setScrollAnimations,
+                            onToggleHeroAutoRotate = viewModel::setHeroAutoRotate,
+                            onResetAppearanceDefaults = viewModel::resetAppearanceDefaults,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -523,6 +538,7 @@ private fun NetflikApp(
                     )
                 }
             }
+        }
         }
 
         // Animated full-screen overlay routes (Detail, SectionList & Player)
@@ -670,6 +686,15 @@ private fun NetflikApp(
                 favoriteIds = tvFavorites,
                 autoSwitchStreams = tvAutoSwitch,
                 themeMode = themeMode,
+                appearanceConfig = appearanceConfig.copy(themeMode = themeMode),
+                onSelectAppFont = viewModel::setAppFont,
+                onSelectHeroFont = viewModel::setHeroFont,
+                onSelectHeroTitleMode = viewModel::setHeroTitleMode,
+                onSelectAccentColor = viewModel::setAccentColor,
+                onSelectTextScale = viewModel::setTextScale,
+                onToggleScrollAnimations = viewModel::setScrollAnimations,
+                onToggleHeroAutoRotate = viewModel::setHeroAutoRotate,
+                onResetAppearanceDefaults = viewModel::resetAppearanceDefaults,
                 recentSearches = tvRecentSearches,
                 onAddRecentSearch = viewModel::addTvRecentSearch,
                 onRemoveRecentSearch = viewModel::removeTvRecentSearch,

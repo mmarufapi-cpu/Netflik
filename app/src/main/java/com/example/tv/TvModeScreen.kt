@@ -132,17 +132,26 @@ import coil.compose.SubcomposeAsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.example.R
+import com.example.ui.components.CustomizationSheet
 import com.example.ui.components.DelayedNetflikPlaceholder
 import com.example.ui.components.NetflikImagePlaceholder
 import com.example.ui.components.ShareAppDialog
 import com.example.ui.components.rememberCollapsibleNavState
+import com.example.ui.components.scrollRevealItem
 import com.example.ui.components.shimmerEffect
 import com.example.ui.screens.AppearanceSelectorRow
+import com.example.ui.theme.AccentColorOption
+import com.example.ui.theme.AppFontOption
+import com.example.ui.theme.AppearanceConfig
+import com.example.ui.theme.HeroFontOption
+import com.example.ui.theme.HeroTitleMode
+import com.example.ui.theme.LocalAppearanceConfig
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.NetflikDarkNavBarBg
 import com.example.ui.theme.NetflikDarkNavInactive
 import com.example.ui.theme.NetflikLightNavBarBg
 import com.example.ui.theme.NetflikLightNavInactive
+import com.example.ui.theme.TextScaleOption
 
 @Composable
 fun TvModeScreen(
@@ -161,6 +170,15 @@ fun TvModeScreen(
     onAddRecentSearch: (String) -> Unit = {},
     onRemoveRecentSearch: (String) -> Unit = {},
     onClearRecentSearches: () -> Unit = {},
+    appearanceConfig: AppearanceConfig = AppearanceConfig(),
+    onSelectAppFont: (AppFontOption) -> Unit = {},
+    onSelectHeroFont: (HeroFontOption) -> Unit = {},
+    onSelectHeroTitleMode: (HeroTitleMode) -> Unit = {},
+    onSelectAccentColor: (AccentColorOption) -> Unit = {},
+    onSelectTextScale: (TextScaleOption) -> Unit = {},
+    onToggleScrollAnimations: (Boolean) -> Unit = {},
+    onToggleHeroAutoRotate: (Boolean) -> Unit = {},
+    onResetAppearanceDefaults: () -> Unit = {},
 ) {
     val context = LocalContext.current
     // Reuse the global Application ImageLoader (96MB disk cache, 25% memory cache, User-Agent, redirects, SVG support)
@@ -227,12 +245,15 @@ fun TvModeScreen(
     // Single off-main-thread pass computing BOTH ranked channels and live suggestions
     var filteredChannels by remember { mutableStateOf(allChannels) }
     var liveSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isFilteringChannels by remember { mutableStateOf(false) }
     LaunchedEffect(allChannels, indexedChannels, debouncedQuery, filterState, favoriteIds, categoryCounts, countryCounts) {
         if (allChannels.isEmpty()) {
             filteredChannels = emptyList()
             liveSuggestions = emptyList()
+            isFilteringChannels = false
             return@LaunchedEffect
         }
+        isFilteringChannels = true
         val (ranked, suggestions) = withContext(Dispatchers.Default) {
             val rawQ = debouncedQuery.trim()
             val indexReady = indexedChannels.size == allChannels.size
@@ -288,7 +309,13 @@ fun TvModeScreen(
         }
         filteredChannels = ranked
         liveSuggestions = suggestions
+        isFilteringChannels = false
     }
+
+    val isPreparingChannels = uiState is TvUiState.Success &&
+        allChannels.isNotEmpty() &&
+        filteredChannels.isEmpty() &&
+        (isFilteringChannels || indexedChannels.size != allChannels.size || (debouncedQuery.isBlank() && filterState == TvFilterState()))
 
     val favoriteChannels = remember(allChannels, favoriteIds) {
         allChannels.filter { it.id in favoriteIds }
@@ -299,11 +326,11 @@ fun TvModeScreen(
         navState.reset()
     }
 
-    BackHandler(enabled = activeChannel == null) {
-        if (selectedTab != TvTab.LIVE) {
-            switchTab(TvTab.LIVE)
-        } else {
-            onExitTvMode()
+    // Keep users inside TV Mode on Back press (never jump back to Movie Mode unexpectedly)
+    BackHandler(enabled = activeChannel == null && (selectedTab != TvTab.LIVE || searchQuery.isNotEmpty())) {
+        when {
+            selectedTab != TvTab.LIVE -> switchTab(TvTab.LIVE)
+            searchQuery.isNotEmpty() -> searchQuery = ""
         }
     }
 
@@ -333,6 +360,7 @@ fun TvModeScreen(
                         TvTab.LIVE -> TvLiveFeedTab(
                             uiState = uiState,
                             isRefreshing = isRefreshing,
+                            isPreparingChannels = isPreparingChannels,
                             allChannels = allChannels,
                             allCount = allChannels.size,
                             filteredChannels = filteredChannels,
@@ -366,7 +394,16 @@ fun TvModeScreen(
                         TvTab.SETTINGS -> TvSettingsTab(
                             themeMode = themeMode,
                             autoSwitchStreams = autoSwitchStreams,
+                            appearanceConfig = appearanceConfig,
                             onSelectThemeMode = onSelectThemeMode,
+                            onSelectAppFont = onSelectAppFont,
+                            onSelectHeroFont = onSelectHeroFont,
+                            onSelectHeroTitleMode = onSelectHeroTitleMode,
+                            onSelectAccentColor = onSelectAccentColor,
+                            onSelectTextScale = onSelectTextScale,
+                            onToggleScrollAnimations = onToggleScrollAnimations,
+                            onToggleHeroAutoRotate = onToggleHeroAutoRotate,
+                            onResetAppearanceDefaults = onResetAppearanceDefaults,
                             onToggleAutoSwitch = onToggleAutoSwitch,
                             onBackToMovies = onExitTvMode,
                         )
@@ -467,6 +504,7 @@ fun TvModeScreen(
 private fun TvLiveFeedTab(
     uiState: TvUiState,
     isRefreshing: Boolean,
+    isPreparingChannels: Boolean,
     allChannels: List<TvChannel>,
     allCount: Int,
     filteredChannels: List<TvChannel>,
@@ -484,6 +522,7 @@ private fun TvLiveFeedTab(
     onRetry: () -> Unit,
     onChannelClick: (TvChannel) -> Unit,
 ) {
+    val appearance = LocalAppearanceConfig.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -843,7 +882,11 @@ private fun TvLiveFeedTab(
                 }
             }
             is TvUiState.Success -> {
-                if (filteredChannels.isEmpty()) {
+                if (isPreparingChannels) {
+                    item(key = "tv_preparing") {
+                        TvLoadingGrid()
+                    }
+                } else if (filteredChannels.isEmpty()) {
                     item(key = "tv_empty") {
                         Box(
                             modifier = Modifier
@@ -865,10 +908,19 @@ private fun TvLiveFeedTab(
                         key = { row -> "row_${row.first().id}" },
                         contentType = { "tv_channel_row" },
                     ) { rowItems ->
+                        val rowKey = "row_${rowItems.first().id}"
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 9.dp)
+                                .scrollRevealItem(
+                                    listState = listState,
+                                    itemKey = rowKey,
+                                    enabled = appearance.scrollAnimations,
+                                    topFadeHeightFraction = 0.22f,
+                                    bottomRevealFraction = 0.20f,
+                                    maxShiftPx = 22f,
+                                )
                                 .animateItem(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -1516,33 +1568,42 @@ private fun TvFavoritesTab(
     onChannelClick: (TvChannel) -> Unit,
     onRemoveFavorite: (String) -> Unit,
 ) {
+    val appearance = LocalAppearanceConfig.current
+    val favListState = rememberLazyListState()
     LazyColumn(
+        state = favListState,
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 124.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 124.dp),
     ) {
         item(key = "fav_header") {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 14.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Star,
-                    contentDescription = null,
-                    tint = Color(0xFFFFC107),
-                    modifier = Modifier.size(26.dp),
-                )
                 Text(
                     text = stringResource(R.string.tv_favorites_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.displaySmall,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
+                if (channels.isNotEmpty()) {
+                    Text(
+                        text = "${channels.size} saved",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
             }
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                thickness = 0.5.dp,
+            )
         }
 
         if (channels.isEmpty()) {
@@ -1550,51 +1611,83 @@ private fun TvFavoritesTab(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 80.dp, horizontal = 20.dp),
+                        .padding(vertical = 96.dp, horizontal = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.StarOutline,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(48.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.size(40.dp),
+                    )
+                    Text(
+                        text = "No saved channels",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
                         text = stringResource(R.string.tv_empty_favorites),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
                 }
             }
         } else {
-            items(channels, key = { "fav_${it.id}" }) { ch ->
-                Surface(
-                    onClick = { onChannelClick(ch) },
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
+            items(
+                items = channels,
+                key = { "fav_${it.id}" },
+                contentType = { "tv_fav_row" },
+            ) { ch ->
+                val rowKey = "fav_${ch.id}"
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .scrollRevealItem(
+                            listState = favListState,
+                            itemKey = rowKey,
+                            enabled = appearance.scrollAnimations,
+                            topFadeHeightFraction = 0.14f,
+                            bottomRevealFraction = 0.18f,
+                            maxShiftPx = 20f,
+                        )
+                        .clickable { onChannelClick(ch) }
+                        .animateItem(),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        TvChannelLogoCircle(
-                            logoUrl = ch.logoUrl,
-                            channelName = ch.name,
-                            imageLoader = imageLoader,
-                            sizeDp = 48,
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
+                        Box {
+                            TvChannelLogoCircle(
+                                logoUrl = ch.logoUrl,
+                                channelName = ch.name,
+                                imageLoader = imageLoader,
+                                sizeDp = 50,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.background)
+                                    .padding(1.5.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Text(
                                 text = ch.name,
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onBackground,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1613,16 +1706,15 @@ private fun TvFavoritesTab(
                             Icon(
                                 imageVector = Icons.Rounded.Star,
                                 contentDescription = "Remove favorite",
-                                tint = Color(0xFFFFC107),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "Play",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp),
-                        )
                     }
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        thickness = 0.5.dp,
+                    )
                 }
             }
         }
@@ -1633,12 +1725,22 @@ private fun TvFavoritesTab(
 private fun TvSettingsTab(
     themeMode: String,
     autoSwitchStreams: Boolean,
+    appearanceConfig: AppearanceConfig,
     onSelectThemeMode: (String) -> Unit,
+    onSelectAppFont: (AppFontOption) -> Unit,
+    onSelectHeroFont: (HeroFontOption) -> Unit,
+    onSelectHeroTitleMode: (HeroTitleMode) -> Unit,
+    onSelectAccentColor: (AccentColorOption) -> Unit,
+    onSelectTextScale: (TextScaleOption) -> Unit,
+    onToggleScrollAnimations: (Boolean) -> Unit,
+    onToggleHeroAutoRotate: (Boolean) -> Unit,
+    onResetAppearanceDefaults: () -> Unit,
     onToggleAutoSwitch: (Boolean) -> Unit,
     onBackToMovies: () -> Unit,
 ) {
     val isDark = LocalIsDarkTheme.current
     var showShareDialog by remember { mutableStateOf(false) }
+    var showCustomizationSheet by remember { mutableStateOf(false) }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -1675,6 +1777,44 @@ private fun TvSettingsTab(
                 selectedMode = themeMode,
                 onSelectMode = onSelectThemeMode,
             )
+        }
+
+        item(key = "tv_customize") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showCustomizationSheet = true }
+                    .testTag("tv_customize_row"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 17.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Customize",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "${appearanceConfig.appFont.label} · ${appearanceConfig.heroFont.label} · ${appearanceConfig.accentColor.label}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+            }
         }
 
         item(key = "tv_auto_switch") {
@@ -1777,6 +1917,22 @@ private fun TvSettingsTab(
 
     if (showShareDialog) {
         ShareAppDialog(onDismiss = { showShareDialog = false })
+    }
+
+    if (showCustomizationSheet) {
+        CustomizationSheet(
+            config = appearanceConfig,
+            onSelectThemeMode = onSelectThemeMode,
+            onSelectAppFont = onSelectAppFont,
+            onSelectHeroFont = onSelectHeroFont,
+            onSelectHeroTitleMode = onSelectHeroTitleMode,
+            onSelectAccentColor = onSelectAccentColor,
+            onSelectTextScale = onSelectTextScale,
+            onToggleScrollAnimations = onToggleScrollAnimations,
+            onToggleHeroAutoRotate = onToggleHeroAutoRotate,
+            onResetDefaults = onResetAppearanceDefaults,
+            onDismiss = { showCustomizationSheet = false },
+        )
     }
 }
 

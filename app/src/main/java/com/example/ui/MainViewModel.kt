@@ -19,6 +19,12 @@ import com.example.download.HlsMovieDownloader
 import com.example.download.MovieDownloadService
 import com.example.tv.IptvRepository
 import com.example.tv.TvUiState
+import com.example.ui.theme.AccentColorOption
+import com.example.ui.theme.AppFontOption
+import com.example.ui.theme.AppearanceConfig
+import com.example.ui.theme.HeroFontOption
+import com.example.ui.theme.HeroTitleMode
+import com.example.ui.theme.TextScaleOption
 import com.example.ui.screens.AUTO_SOURCE_ID
 import com.example.ui.screens.DetailUiState
 import com.example.ui.screens.HomeUiState
@@ -91,6 +97,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _themeMode = MutableStateFlow("dark")
     val themeMode: StateFlow<String> = _themeMode.asStateFlow()
+
+    private val _appearanceConfig = MutableStateFlow(AppearanceConfig())
+    val appearanceConfig: StateFlow<AppearanceConfig> = _appearanceConfig.asStateFlow()
 
     private val _lastAppMode = MutableStateFlow("movie")
     val lastAppMode: StateFlow<String> = _lastAppMode.asStateFlow()
@@ -232,7 +241,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val savedToken = runCatching { prefsRepository.customTmdbToken.first() }.getOrDefault("")
             val savedMode = runCatching { prefsRepository.lastAppMode.first() }.getOrDefault("movie")
             val savedTheme = runCatching { prefsRepository.themeMode.first() }.getOrDefault("dark")
+            val savedAppearance = runCatching { prefsRepository.appearanceConfig.first() }.getOrDefault(AppearanceConfig(themeMode = savedTheme))
             _themeMode.value = savedTheme
+            _appearanceConfig.value = savedAppearance
             _lastAppMode.value = savedMode
             tmdbRepository.updateCustomToken(savedToken)
             _startupReady.value = true
@@ -246,6 +257,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _themeMode.value = mode
             }
         }
+        viewModelScope.launch {
+            prefsRepository.appearanceConfig.collect { cfg ->
+                _appearanceConfig.value = cfg
+            }
+        }
+    }
+
+    fun setAppFont(option: AppFontOption) {
+        _appearanceConfig.value = _appearanceConfig.value.copy(appFont = option)
+        viewModelScope.launch { prefsRepository.setAppFont(option) }
+    }
+
+    fun setHeroFont(option: HeroFontOption) {
+        _appearanceConfig.value = _appearanceConfig.value.copy(heroFont = option)
+        viewModelScope.launch { prefsRepository.setHeroFont(option) }
+    }
+
+    fun setHeroTitleMode(mode: HeroTitleMode) {
+        _appearanceConfig.value = _appearanceConfig.value.copy(heroTitleMode = mode)
+        viewModelScope.launch { prefsRepository.setHeroTitleMode(mode) }
+    }
+
+    fun setAccentColor(option: AccentColorOption) {
+        _appearanceConfig.value = _appearanceConfig.value.copy(accentColor = option)
+        viewModelScope.launch { prefsRepository.setAccentColor(option) }
+    }
+
+    fun setTextScale(option: TextScaleOption) {
+        _appearanceConfig.value = _appearanceConfig.value.copy(textScale = option)
+        viewModelScope.launch { prefsRepository.setTextScale(option) }
+    }
+
+    fun setScrollAnimations(enabled: Boolean) {
+        _appearanceConfig.value = _appearanceConfig.value.copy(scrollAnimations = enabled)
+        viewModelScope.launch { prefsRepository.setScrollAnimations(enabled) }
+    }
+
+    fun setHeroAutoRotate(enabled: Boolean) {
+        _appearanceConfig.value = _appearanceConfig.value.copy(heroAutoRotate = enabled)
+        viewModelScope.launch { prefsRepository.setHeroAutoRotate(enabled) }
+    }
+
+    fun resetAppearanceDefaults() {
+        _themeMode.value = "dark"
+        _appearanceConfig.value = AppearanceConfig()
+        viewModelScope.launch { prefsRepository.resetAppearanceDefaults() }
     }
 
     fun openTokenDialog() {

@@ -115,8 +115,13 @@ import com.example.ui.components.NetflikCornerBadge
 import com.example.ui.components.NetflikImagePlaceholder
 import com.example.ui.components.NetflikWordmark
 import com.example.ui.components.TokenMissingState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.ui.components.scrollRevealItem
 import com.example.ui.components.shimmerEffect
-import com.example.ui.theme.CinemaDisplay
+import com.example.ui.theme.HeroTitleMode
+import com.example.ui.theme.LocalAppearanceConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -185,7 +190,28 @@ fun HomeScreen(
             )
             is HomeUiState.Success -> {
                 val feed = state.feed
+                val appearance = LocalAppearanceConfig.current
+                val lifecycleOwner = LocalLifecycleOwner.current
+                var isLifecycleResumed by remember {
+                    mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+                }
+                androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+                    val obs = LifecycleEventObserver { _, event ->
+                        isLifecycleResumed = when (event) {
+                            Lifecycle.Event.ON_RESUME -> true
+                            Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> false
+                            else -> isLifecycleResumed
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(obs)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+                }
+
                 val listState = rememberLazyListState()
+                val isHeroOnScreen by remember {
+                    derivedStateOf { listState.firstVisibleItemIndex == 0 }
+                }
+                val discoverRows = remember(discoverItems) { discoverItems.chunked(3) }
                 val scope = rememberCoroutineScope()
                 val density = LocalDensity.current
 
@@ -369,6 +395,7 @@ fun HomeScreen(
                                 onOpenTvMode = onOpenTvMode,
                                 onOpenTokenDialog = onOpenTokenDialog,
                                 onLoadTitleLogo = onLoadTitleLogo,
+                                autoRotateEnabled = appearance.heroAutoRotate && isLifecycleResumed && isHeroOnScreen,
                             )
                         }
 
@@ -422,110 +449,182 @@ fun HomeScreen(
 
                         if (activeTab == HomeTab.ALL) {
                             if (feed.recommended.isNotEmpty()) {
-                                item(key = "recommendation_row") {
+                                item(key = "recommendation_row", contentType = "media_section_row") {
                                     val title = stringResource(R.string.section_recommendation)
-                                    MediaSectionRow(
-                                        title = title,
-                                        items = feed.recommended,
-                                        onItemClick = onItemClick,
-                                        onViewMore = { onViewMore(title, feed.recommended) },
-                                    )
+                                    Box(
+                                        modifier = Modifier.scrollRevealItem(
+                                            listState = listState,
+                                            itemKey = "recommendation_row",
+                                            enabled = appearance.scrollAnimations,
+                                        ),
+                                    ) {
+                                        MediaSectionRow(
+                                            title = title,
+                                            items = feed.recommended,
+                                            onItemClick = onItemClick,
+                                            onViewMore = { onViewMore(title, feed.recommended) },
+                                        )
+                                    }
                                 }
                             }
 
                             if (feed.topRated.isNotEmpty()) {
-                                item(key = "top_rated") {
+                                item(key = "top_rated", contentType = "media_section_row") {
                                     val title = stringResource(R.string.section_top_rated)
-                                    MediaSectionRow(
-                                        title = title,
-                                        items = feed.topRated,
-                                        onItemClick = onItemClick,
-                                        onViewMore = { onViewMore(title, feed.topRated) },
-                                    )
+                                    Box(
+                                        modifier = Modifier.scrollRevealItem(
+                                            listState = listState,
+                                            itemKey = "top_rated",
+                                            enabled = appearance.scrollAnimations,
+                                        ),
+                                    ) {
+                                        MediaSectionRow(
+                                            title = title,
+                                            items = feed.topRated,
+                                            onItemClick = onItemClick,
+                                            onViewMore = { onViewMore(title, feed.topRated) },
+                                        )
+                                    }
                                 }
                             }
 
                             if (feed.trendingMovies.isNotEmpty()) {
-                                item(key = "trending_movies") {
+                                item(key = "trending_movies", contentType = "media_section_row") {
                                     val title = stringResource(R.string.section_trending_movies)
-                                    MediaSectionRow(
-                                        title = title,
-                                        items = feed.trendingMovies,
-                                        onItemClick = onItemClick,
-                                        onViewMore = { onViewMore(title, feed.trendingMovies) },
-                                    )
+                                    Box(
+                                        modifier = Modifier.scrollRevealItem(
+                                            listState = listState,
+                                            itemKey = "trending_movies",
+                                            enabled = appearance.scrollAnimations,
+                                        ),
+                                    ) {
+                                        MediaSectionRow(
+                                            title = title,
+                                            items = feed.trendingMovies,
+                                            onItemClick = onItemClick,
+                                            onViewMore = { onViewMore(title, feed.trendingMovies) },
+                                        )
+                                    }
                                 }
                             }
 
                             if (feed.trendingTv.isNotEmpty()) {
-                                item(key = "trending_tv") {
+                                item(key = "trending_tv", contentType = "media_section_row") {
                                     val title = stringResource(R.string.section_trending_tv)
-                                    MediaSectionRow(
-                                        title = title,
-                                        items = feed.trendingTv,
-                                        onItemClick = onItemClick,
-                                        onViewMore = { onViewMore(title, feed.trendingTv) },
-                                    )
+                                    Box(
+                                        modifier = Modifier.scrollRevealItem(
+                                            listState = listState,
+                                            itemKey = "trending_tv",
+                                            enabled = appearance.scrollAnimations,
+                                        ),
+                                    ) {
+                                        MediaSectionRow(
+                                            title = title,
+                                            items = feed.trendingTv,
+                                            onItemClick = onItemClick,
+                                            onViewMore = { onViewMore(title, feed.trendingTv) },
+                                        )
+                                    }
                                 }
                             }
 
                             if (feed.kidsItems.isNotEmpty()) {
-                                item(key = "kids_row") {
+                                item(key = "kids_row", contentType = "media_section_row") {
                                     val title = "Kids & Family"
-                                    MediaSectionRow(
-                                        title = title,
-                                        items = feed.kidsItems,
-                                        onItemClick = onItemClick,
-                                        onViewMore = { onViewMore(title, feed.kidsItems) },
-                                    )
+                                    Box(
+                                        modifier = Modifier.scrollRevealItem(
+                                            listState = listState,
+                                            itemKey = "kids_row",
+                                            enabled = appearance.scrollAnimations,
+                                        ),
+                                    ) {
+                                        MediaSectionRow(
+                                            title = title,
+                                            items = feed.kidsItems,
+                                            onItemClick = onItemClick,
+                                            onViewMore = { onViewMore(title, feed.kidsItems) },
+                                        )
+                                    }
                                 }
                             }
 
                             if (feed.nowPlayingMovies.isNotEmpty()) {
-                                item(key = "now_playing_movies") {
+                                item(key = "now_playing_movies", contentType = "media_section_row") {
                                     val title = "Now Playing in Theaters"
-                                    MediaSectionRow(
-                                        title = title,
-                                        items = feed.nowPlayingMovies,
-                                        onItemClick = onItemClick,
-                                        onViewMore = { onViewMore(title, feed.nowPlayingMovies) },
-                                    )
+                                    Box(
+                                        modifier = Modifier.scrollRevealItem(
+                                            listState = listState,
+                                            itemKey = "now_playing_movies",
+                                            enabled = appearance.scrollAnimations,
+                                        ),
+                                    ) {
+                                        MediaSectionRow(
+                                            title = title,
+                                            items = feed.nowPlayingMovies,
+                                            onItemClick = onItemClick,
+                                            onViewMore = { onViewMore(title, feed.nowPlayingMovies) },
+                                        )
+                                    }
                                 }
                             }
 
                             if (feed.popularMovies.isNotEmpty()) {
-                                item(key = "popular_movies") {
+                                item(key = "popular_movies", contentType = "media_section_row") {
                                     val title = "Popular Movies"
-                                    MediaSectionRow(
-                                        title = title,
-                                        items = feed.popularMovies,
-                                        onItemClick = onItemClick,
-                                        onViewMore = { onViewMore(title, feed.popularMovies) },
-                                    )
+                                    Box(
+                                        modifier = Modifier.scrollRevealItem(
+                                            listState = listState,
+                                            itemKey = "popular_movies",
+                                            enabled = appearance.scrollAnimations,
+                                        ),
+                                    ) {
+                                        MediaSectionRow(
+                                            title = title,
+                                            items = feed.popularMovies,
+                                            onItemClick = onItemClick,
+                                            onViewMore = { onViewMore(title, feed.popularMovies) },
+                                        )
+                                    }
                                 }
                             }
 
                             if (feed.airingTodayTv.isNotEmpty()) {
-                                item(key = "airing_today_tv") {
+                                item(key = "airing_today_tv", contentType = "media_section_row") {
                                     val title = "Airing Today"
-                                    MediaSectionRow(
-                                        title = title,
-                                        items = feed.airingTodayTv,
-                                        onItemClick = onItemClick,
-                                        onViewMore = { onViewMore(title, feed.airingTodayTv) },
-                                    )
+                                    Box(
+                                        modifier = Modifier.scrollRevealItem(
+                                            listState = listState,
+                                            itemKey = "airing_today_tv",
+                                            enabled = appearance.scrollAnimations,
+                                        ),
+                                    ) {
+                                        MediaSectionRow(
+                                            title = title,
+                                            items = feed.airingTodayTv,
+                                            onItemClick = onItemClick,
+                                            onViewMore = { onViewMore(title, feed.airingTodayTv) },
+                                        )
+                                    }
                                 }
                             }
 
                             if (feed.popularTv.isNotEmpty()) {
-                                item(key = "popular_tv") {
+                                item(key = "popular_tv", contentType = "media_section_row") {
                                     val title = "Popular TV Shows"
-                                    MediaSectionRow(
-                                        title = title,
-                                        items = feed.popularTv,
-                                        onItemClick = onItemClick,
-                                        onViewMore = { onViewMore(title, feed.popularTv) },
-                                    )
+                                    Box(
+                                        modifier = Modifier.scrollRevealItem(
+                                            listState = listState,
+                                            itemKey = "popular_tv",
+                                            enabled = appearance.scrollAnimations,
+                                        ),
+                                    ) {
+                                        MediaSectionRow(
+                                            title = title,
+                                            items = feed.popularTv,
+                                            onItemClick = onItemClick,
+                                            onViewMore = { onViewMore(title, feed.popularTv) },
+                                        )
+                                    }
                                 }
                             }
                         } else if (isLoadingTab && tabFeed == null) {
@@ -543,14 +642,24 @@ fun HomeScreen(
                             items(
                                 items = tabFeed.sections,
                                 key = { section -> "sec_${section.key}" },
+                                contentType = { "media_section_row" },
                             ) { section ->
-                                MediaSectionRow(
-                                    title = section.title,
-                                    items = section.items,
-                                    onItemClick = onItemClick,
-                                    onViewMore = { onViewMore(section.title, section.items) },
-                                    showTypeBadge = section.showTypeBadge,
-                                )
+                                val secKey = "sec_${section.key}"
+                                Box(
+                                    modifier = Modifier.scrollRevealItem(
+                                        listState = listState,
+                                        itemKey = secKey,
+                                        enabled = appearance.scrollAnimations,
+                                    ),
+                                ) {
+                                    MediaSectionRow(
+                                        title = section.title,
+                                        items = section.items,
+                                        onItemClick = onItemClick,
+                                        onViewMore = { onViewMore(section.title, section.items) },
+                                        showTypeBadge = section.showTypeBadge,
+                                    )
+                                }
                             }
                         } else {
                             item(key = "tab_empty") {
@@ -610,15 +719,24 @@ fun HomeScreen(
                                     modifier = Modifier.padding(horizontal = 20.dp),
                                 )
                             }
-                            val rows = discoverItems.chunked(3)
                             items(
-                                items = rows,
+                                items = discoverRows,
                                 key = { row -> "exp_${activeTab.name}_${row.first().uniqueKey}" },
+                                contentType = { "explore_poster_row" },
                             ) { rowItems ->
+                                val rowKey = "exp_${activeTab.name}_${rowItems.first().uniqueKey}"
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 18.dp),
+                                        .padding(horizontal = 18.dp)
+                                        .scrollRevealItem(
+                                            listState = listState,
+                                            itemKey = rowKey,
+                                            enabled = appearance.scrollAnimations,
+                                            topFadeHeightFraction = 0.14f,
+                                            bottomRevealFraction = 0.18f,
+                                            maxShiftPx = 22f,
+                                        ),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     rowItems.forEach { item ->
@@ -816,7 +934,9 @@ private fun NetflikHeroSection(
     onOpenTvMode: () -> Unit,
     onOpenTokenDialog: () -> Unit,
     onLoadTitleLogo: suspend (MediaItem) -> String? = { null },
+    autoRotateEnabled: Boolean = true,
 ) {
+    val appearance = LocalAppearanceConfig.current
     var showMoreDropdown by remember { mutableStateOf(false) }
     var activeHeroItem by remember(filterKey, items) { mutableStateOf(items.firstOrNull()) }
     var activeHeroIndex by remember(filterKey, items.size) { mutableIntStateOf(0) }
@@ -892,11 +1012,11 @@ private fun NetflikHeroSection(
                     }
                 }
 
-                // Infinite automatic rotation every 3.5 seconds
-                LaunchedEffect(key, realCount) {
-                    if (realCount > 1) {
+                // Automatic rotation pauses when disabled, scrolled offscreen, or app is backgrounded
+                LaunchedEffect(key, realCount, autoRotateEnabled) {
+                    if (realCount > 1 && autoRotateEnabled) {
                         while (true) {
-                            delay(3500L)
+                            delay(4200L)
                             if (!pagerState.isScrollInProgress) {
                                 try {
                                     pagerState.animateScrollToPage(
@@ -1272,13 +1392,13 @@ private fun NetflikHeroSection(
 
         // Cache logo URLs per media item key so swiping back never flickers or re-fetches
         val heroLogoMap = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
-        LaunchedEffect(activeHeroItem?.uniqueKey, items) {
+        LaunchedEffect(activeHeroItem?.uniqueKey, items, appearance.heroTitleMode) {
+            if (appearance.heroTitleMode == HeroTitleMode.ALWAYS_TEXT) return@LaunchedEffect
             val active = activeHeroItem ?: return@LaunchedEffect
             if (active.uniqueKey !in heroLogoMap) {
                 val url = runCatching { onLoadTitleLogo(active) }.getOrNull()
                 heroLogoMap[active.uniqueKey] = url.orEmpty()
             }
-            // Gently prefetch next slide's title logo for seamless transitions
             val next = items.getOrNull((activeHeroIndex + 1) % items.size.coerceAtLeast(1))
             if (next != null && next.uniqueKey !in heroLogoMap) {
                 val url = runCatching { onLoadTitleLogo(next) }.getOrNull()
@@ -1301,7 +1421,12 @@ private fun NetflikHeroSection(
                     .fillMaxWidth()
                     .padding(start = 24.dp, end = 24.dp, bottom = if (isCompactHero) 38.dp else 46.dp),
             ) { (displayItem, displayLabel) ->
-                val displayLogoUrl = heroLogoMap[displayItem.uniqueKey]?.takeIf { it.isNotBlank() }
+                val displayLogoUrl = if (appearance.heroTitleMode == HeroTitleMode.ALWAYS_TEXT) {
+                    null
+                } else {
+                    heroLogoMap[displayItem.uniqueKey]?.takeIf { it.isNotBlank() }
+                }
+                val isSerifHero = appearance.heroFont == com.example.ui.theme.HeroFontOption.PLAYFAIR
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1309,11 +1434,8 @@ private fun NetflikHeroSection(
                 ) {
                     val fallbackTitle: @Composable () -> Unit = {
                         Text(
-                            text = displayItem.title.uppercase(),
-                            style = (if (isCompactHero) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displayLarge).copy(
-                                fontFamily = CinemaDisplay,
-                                letterSpacing = if (isCompactHero) 1.0.sp else 1.4.sp,
-                            ),
+                            text = if (isSerifHero) displayItem.title else displayItem.title.uppercase(),
+                            style = if (isCompactHero) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displayLarge,
                             color = Color.White,
                             textAlign = TextAlign.Center,
                             maxLines = 2,
