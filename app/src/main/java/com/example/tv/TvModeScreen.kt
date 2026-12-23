@@ -137,6 +137,7 @@ import com.example.R
 import com.example.ui.components.DelayedNetflikPlaceholder
 import com.example.ui.components.NetflikImagePlaceholder
 import com.example.ui.components.ShareAppDialog
+import com.example.ui.components.netflikInteractiveFocus
 import com.example.ui.components.rememberCollapsibleNavState
 import com.example.ui.components.scrollRevealItem
 import com.example.ui.components.shimmerEffect
@@ -1426,6 +1427,11 @@ internal fun TvChannelGridCell(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
+            .netflikInteractiveFocus(
+                shape = RoundedCornerShape(14.dp),
+                scaleOnFocus = 1.05f,
+                scaleOnHover = 1.02f,
+            )
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp, horizontal = 2.dp)
             .testTag("tv_channel_${channel.id}"),
@@ -1797,6 +1803,11 @@ private fun TvFavoriteChannelCard(
         border = BorderStroke(0.75.dp, cardBorder),
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
+            .netflikInteractiveFocus(
+                shape = RoundedCornerShape(16.dp),
+                scaleOnFocus = 1.03f,
+                scaleOnHover = 1.015f,
+            )
             .clickable(onClick = onClick)
             .testTag("tv_fav_card_${channel.id}"),
     ) {

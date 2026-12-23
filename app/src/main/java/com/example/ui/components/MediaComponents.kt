@@ -234,6 +234,12 @@ fun MediaPosterCard(
             }
             .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .netflikInteractiveFocus(
+                shape = RoundedCornerShape(10.dp),
+                interactionSource = interactionSource,
+                scaleOnFocus = 1.045f,
+                scaleOnHover = 1.02f,
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.foundation.LocalIndication.current,
@@ -339,6 +345,12 @@ fun MediaGridCard(
                 scaleY = scale
             }
             .clip(RoundedCornerShape(12.dp))
+            .netflikInteractiveFocus(
+                shape = RoundedCornerShape(12.dp),
+                interactionSource = interactionSource,
+                scaleOnFocus = 1.035f,
+                scaleOnHover = 1.015f,
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.foundation.LocalIndication.current,
@@ -468,6 +480,12 @@ fun ContinueWatchingCard(
                 scaleY = scale
             }
             .clip(RoundedCornerShape(12.dp))
+            .netflikInteractiveFocus(
+                shape = RoundedCornerShape(12.dp),
+                interactionSource = interactionSource,
+                scaleOnFocus = 1.035f,
+                scaleOnHover = 1.015f,
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.foundation.LocalIndication.current,

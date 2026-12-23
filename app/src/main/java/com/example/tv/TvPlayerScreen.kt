@@ -17,9 +17,11 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -70,8 +72,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -164,11 +173,12 @@ fun TvPlayerScreen(
             }
     }
 
-    // Handle fullscreen orientation + system bars cleanly without locking back to portrait
-    DisposableEffect(isFullscreen, inFullscreen, activity) {
+    val isCompactHandset = LocalConfiguration.current.smallestScreenWidthDp < 600
+    // Handle fullscreen orientation + system bars cleanly without locking back to portrait or fighting tablets/Chromebooks/TV
+    DisposableEffect(isFullscreen, inFullscreen, isCompactHandset, activity) {
         val window = activity?.window
         val insetsController = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        if (isFullscreen) {
+        if (isFullscreen && isCompactHandset) {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
@@ -381,14 +391,85 @@ fun TvPlayerScreen(
         pool.take(18)
     }
     val allGridChannels = remember(channel.id, allChannels) {
-        allChannels.filter { it.id != channel.id }.take(40)
+        allChannels.filter { it.id != channel.id }.take(48)
     }
-    val allGridRows = remember(allGridChannels) { allGridChannels.chunked(4) }
+
+    val switchRelativeChannel: (Int) -> Unit = { delta ->
+        if (allChannels.size > 1) {
+            val idx = allChannels.indexOfFirst { it.id == channel.id }
+            if (idx >= 0) {
+                val nextIdx = (idx + delta + allChannels.size) % allChannels.size
+                onSelectChannel(allChannels[nextIdx])
+            }
+        }
+    }
+
+    val playerFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(channel.id, inFullscreen) {
+        if (inFullscreen) {
+            runCatching { playerFocusRequester.requestFocus() }
+        }
+    }
 
     val videoSurface: @Composable (Modifier) -> Unit = { boxMod ->
         Box(
             modifier = boxMod
                 .background(Color.Black)
+                .focusRequester(playerFocusRequester)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (event.key) {
+                        Key.Spacebar, Key.MediaPlayPause -> {
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            controlsVisible = true
+                            true
+                        }
+                        Key.ChannelUp, Key.PageUp -> {
+                            switchRelativeChannel(1)
+                            controlsVisible = true
+                            true
+                        }
+                        Key.ChannelDown, Key.PageDown -> {
+                            switchRelativeChannel(-1)
+                            controlsVisible = true
+                            true
+                        }
+                        Key.DirectionUp -> {
+                            if (inFullscreen && !controlsVisible) {
+                                switchRelativeChannel(-1)
+                                controlsVisible = true
+                                true
+                            } else false
+                        }
+                        Key.DirectionDown -> {
+                            if (inFullscreen && !controlsVisible) {
+                                switchRelativeChannel(1)
+                                controlsVisible = true
+                                true
+                            } else false
+                        }
+                        Key.F -> {
+                            isFullscreen = !isFullscreen
+                            true
+                        }
+                        Key.Enter, Key.DirectionCenter -> {
+                            if (inFullscreen && !controlsVisible) {
+                                controlsVisible = true
+                                true
+                            } else false
+                        }
+                        Key.Escape -> {
+                            if (isFullscreen) {
+                                isFullscreen = false
+                            } else {
+                                onBack()
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -399,6 +480,8 @@ fun TvPlayerScreen(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         useController = false
+                        isFocusable = false
+                        isFocusableInTouchMode = false
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         keepScreenOn = true
                         layoutParams = FrameLayout.LayoutParams(
@@ -667,10 +750,21 @@ fun TvPlayerScreen(
         )
 
         if (!inFullscreen) {
-        LazyColumn(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
+        ) {
+        val playerGridCols = when {
+            maxWidth >= 960.dp -> 8
+            maxWidth >= 600.dp -> 6
+            else -> 4
+        }
+        val allGridRows = remember(allGridChannels, playerGridCols) {
+            allGridChannels.chunked(playerGridCols)
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 40.dp),
         ) {
             item(key = "channel_info") {
@@ -878,12 +972,13 @@ fun TvPlayerScreen(
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        repeat(4 - rowItems.size) {
+                        repeat(playerGridCols - rowItems.size) {
                             Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
             }
+        }
         }
         }
     }

@@ -110,6 +110,7 @@ import com.example.ui.components.NETFLIK_SHARE_URL
 import com.example.ui.components.DelayedNetflikPlaceholder
 import com.example.ui.components.NetflikCornerBadge
 import com.example.ui.components.NetflikImagePlaceholder
+import com.example.ui.components.netflikInteractiveFocus
 import com.example.ui.components.NetflikWordmark
 import com.example.ui.components.TokenMissingState
 import com.example.ui.components.shimmerEffect
@@ -1263,6 +1264,11 @@ private fun CastAvatarCard(
         modifier = Modifier
             .width(84.dp)
             .clip(RoundedCornerShape(12.dp))
+            .netflikInteractiveFocus(
+                shape = RoundedCornerShape(12.dp),
+                scaleOnFocus = 1.04f,
+                scaleOnHover = 1.015f,
+            )
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp)
             .testTag("cast_card_${member.id}"),

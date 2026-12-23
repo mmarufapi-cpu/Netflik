@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -207,10 +208,16 @@ fun WatchlistScreen(
                     if (downloads.isEmpty()) {
                         LibraryEmptyText(stringResource(R.string.library_empty_downloads))
                     } else {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
                         LazyColumn(
                             contentPadding = PaddingValues(bottom = 120.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .widthIn(max = 760.dp),
                         ) {
                             items(downloads, key = { "dl_${it.id}" }) { entry ->
                                 DownloadRowCard(
@@ -220,6 +227,7 @@ fun WatchlistScreen(
                                     onDelete = { onDeleteDownload(entry.id) },
                                 )
                             }
+                        }
                         }
                     }
                 }

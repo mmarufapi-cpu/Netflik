@@ -443,8 +443,9 @@ fun PlayerRoute(
         onDispose {}
     }
 
-    DisposableEffect(isLandscapeFullscreen) {
-        if (isLandscapeFullscreen) {
+    val isCompactHandset = LocalConfiguration.current.smallestScreenWidthDp < 600
+    DisposableEffect(isLandscapeFullscreen, isCompactHandset) {
+        if (isLandscapeFullscreen && isCompactHandset) {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER

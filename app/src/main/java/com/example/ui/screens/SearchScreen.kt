@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -504,79 +505,89 @@ fun SearchScreen(
                     }
 
                     item(key = "mood_grid") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            netflikMoods.chunked(2).forEach { pair ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    pair.forEach { mood ->
-                                        val backdropUrl = moodBackdrops[mood.name]
-                                        Surface(
-                                            onClick = {
-                                                focusManager.clearFocus()
-                                                onMoodClick(mood)
-                                            },
-                                            shape = RoundedCornerShape(14.dp),
-                                            color = mood.bgColor,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(88.dp)
-                                                .testTag("mood_card_${mood.name.lowercase()}"),
-                                        ) {
-                                            Box(modifier = Modifier.fillMaxSize()) {
-                                                if (!backdropUrl.isNullOrBlank()) {
-                                                    SubcomposeAsyncImage(
-                                                        model = backdropUrl,
-                                                        contentDescription = mood.name,
-                                                        contentScale = ContentScale.Crop,
-                                                        loading = {
-                                                            DelayedNetflikPlaceholder(
-                                                                modifier = Modifier.fillMaxSize(),
-                                                                logoFraction = 0.34f,
-                                                            )
-                                                        },
-                                                        error = {
-                                                            NetflikImagePlaceholder(
-                                                                modifier = Modifier.fillMaxSize(),
-                                                                animated = false,
-                                                                logoFraction = 0.34f,
-                                                            )
-                                                        },
-                                                        modifier = Modifier.fillMaxSize(),
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val moodCols = when {
+                                maxWidth >= 900.dp -> 6
+                                maxWidth >= 560.dp -> 3
+                                else -> 2
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                netflikMoods.chunked(moodCols).forEach { rowMoods ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        rowMoods.forEach { mood ->
+                                            val backdropUrl = moodBackdrops[mood.name]
+                                            Surface(
+                                                onClick = {
+                                                    focusManager.clearFocus()
+                                                    onMoodClick(mood)
+                                                },
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = mood.bgColor,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(if (moodCols >= 6) 98.dp else 88.dp)
+                                                    .testTag("mood_card_${mood.name.lowercase()}"),
+                                            ) {
+                                                Box(modifier = Modifier.fillMaxSize()) {
+                                                    if (!backdropUrl.isNullOrBlank()) {
+                                                        SubcomposeAsyncImage(
+                                                            model = backdropUrl,
+                                                            contentDescription = mood.name,
+                                                            contentScale = ContentScale.Crop,
+                                                            loading = {
+                                                                DelayedNetflikPlaceholder(
+                                                                    modifier = Modifier.fillMaxSize(),
+                                                                    logoFraction = 0.34f,
+                                                                )
+                                                            },
+                                                            error = {
+                                                                NetflikImagePlaceholder(
+                                                                    modifier = Modifier.fillMaxSize(),
+                                                                    animated = false,
+                                                                    logoFraction = 0.34f,
+                                                                )
+                                                            },
+                                                            modifier = Modifier.fillMaxSize(),
+                                                        )
+                                                    } else {
+                                                        NetflikImagePlaceholder(
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            animated = true,
+                                                            logoFraction = 0.34f,
+                                                        )
+                                                    }
+
+                                                    // Subtle dark scrim so mood text is always sharp over movie artwork
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .background(
+                                                                Brush.verticalGradient(
+                                                                    colors = listOf(
+                                                                        Color.Black.copy(alpha = 0.14f),
+                                                                        Color.Black.copy(alpha = 0.72f),
+                                                                    )
+                                                                )
+                                                            ),
                                                     )
-                                                } else {
-                                                    NetflikImagePlaceholder(
-                                                        modifier = Modifier.fillMaxSize(),
-                                                        animated = true,
-                                                        logoFraction = 0.34f,
+
+                                                    Text(
+                                                        text = mood.name,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color.White,
+                                                        modifier = Modifier
+                                                            .align(Alignment.BottomStart)
+                                                            .padding(horizontal = 14.dp, vertical = 10.dp),
                                                     )
                                                 }
-
-                                                // Subtle dark scrim so mood text is always sharp over movie artwork
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .background(
-                                                            Brush.verticalGradient(
-                                                                colors = listOf(
-                                                                    Color.Black.copy(alpha = 0.14f),
-                                                                    Color.Black.copy(alpha = 0.72f),
-                                                                )
-                                                            )
-                                                        ),
-                                                )
-
-                                                Text(
-                                                    text = mood.name,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color.White,
-                                                    modifier = Modifier
-                                                        .align(Alignment.BottomStart)
-                                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                                )
                                             }
+                                        }
+                                        repeat(moodCols - rowMoods.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
                                         }
                                     }
                                 }

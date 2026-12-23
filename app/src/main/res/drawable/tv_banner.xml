@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Deep cinema background -->
+    <path
+        android:fillColor="#0F0F12"
+        android:pathData="M0,0H320V180H0Z" />
+
+    <!-- Subtle top hairline highlight -->
+    <path
+        android:fillColor="#1F1F26"
+        android:pathData="M0,0H320V2H0Z" />
+
+    <!-- Brand red left accent bar -->
+    <path
+        android:fillColor="#E50914"
+        android:pathData="M0,0H8V180H0Z" />
+
+    <!-- Subtle dark frame glow circle -->
+    <path
+        android:fillColor="#18E50914"
+        android:pathData="M160,90m-72,0a72,72 0 1,1 144,0a72,72 0 1,1 -144,0" />
+
+    <!-- Crisp geometric Netflik N emblem -->
+    <path
+        android:fillColor="#B20710"
+        android:pathData="M126,44H143V136H126Z" />
+    <path
+        android:fillColor="#B20710"
+        android:pathData="M177,44H194V136H177Z" />
+    <path
+        android:fillColor="#E50914"
+        android:pathData="M126,44H145L194,136H175Z" />
+
+    <!-- Crisp subtle bottom accent line -->
+    <path
+        android:fillColor="#E50914"
+        android:pathData="M116,148H204V151H116Z" />
+</vector>

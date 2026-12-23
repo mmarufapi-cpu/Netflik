@@ -116,6 +116,7 @@ import com.example.ui.components.NetflikCornerBadge
 import com.example.ui.components.NetflikImagePlaceholder
 import com.example.ui.components.NetflikWordmark
 import com.example.ui.components.TokenMissingState
+import com.example.ui.components.netflikInteractiveFocus
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -1447,6 +1448,7 @@ private fun NetflikHeroSection(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .clip(RoundedCornerShape(24.dp))
+                            .netflikInteractiveFocus(shape = RoundedCornerShape(24.dp))
                             .clickable { onWatchClick(displayItem) }
                             .testTag("hero_watch_button"),
                     ) {
@@ -1609,6 +1611,11 @@ private fun ExplorePosterCell(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
+            .netflikInteractiveFocus(
+                shape = RoundedCornerShape(10.dp),
+                scaleOnFocus = 1.035f,
+                scaleOnHover = 1.015f,
+            )
             .clickable(onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
