@@ -112,6 +112,7 @@ dependencies {
   implementation(libs.androidx.media3.exoplayer.rtsp)
   implementation(libs.androidx.media3.ui)
   implementation(libs.converter.moshi)
+  implementation(libs.firebase.analytics)
   implementation(libs.firebase.ai)
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)

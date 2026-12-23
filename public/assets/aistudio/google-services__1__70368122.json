@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "255455366236",
+    "project_id": "netfik-3497b",
+    "storage_bucket": "netfik-3497b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:255455366236:android:b347b1eeb744fff0132a99",
+        "android_client_info": {
+          "package_name": "com.netflik.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDzkYKd2xWSCVWiG00FJKl9gqaLaR1_Stk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
