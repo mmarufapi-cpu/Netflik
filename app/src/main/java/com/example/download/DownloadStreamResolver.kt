@@ -86,6 +86,8 @@ object DownloadStreamResolver {
                 runCatching {
                     webView?.stopLoading()
                     webView?.loadUrl("about:blank")
+                    webView?.onPause()
+                    webView?.removeAllViews()
                     webView?.destroy()
                 }
                 webView = null

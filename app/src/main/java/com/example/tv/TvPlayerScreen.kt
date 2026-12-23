@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.net.Uri
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -71,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -119,8 +121,10 @@ fun TvPlayerScreen(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val isDeviceLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     var isFullscreen by remember { mutableStateOf(false) }
+    val inFullscreen = isFullscreen || isDeviceLandscape
     var controlsVisible by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(true) }
     var isPlaying by remember { mutableStateOf(false) }
@@ -160,17 +164,20 @@ fun TvPlayerScreen(
             }
     }
 
-    // Handle fullscreen orientation + system bars cleanly
-    DisposableEffect(isFullscreen, activity) {
+    // Handle fullscreen orientation + system bars cleanly without locking back to portrait
+    DisposableEffect(isFullscreen, inFullscreen, activity) {
         val window = activity?.window
         val insetsController = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         if (isFullscreen) {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        }
+        if (inFullscreen) {
             insetsController?.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             insetsController?.hide(WindowInsetsCompat.Type.systemBars())
         } else {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             insetsController?.show(WindowInsetsCompat.Type.systemBars())
         }
         onDispose { }
@@ -179,7 +186,7 @@ fun TvPlayerScreen(
     DisposableEffect(lifecycleOwner, exoPlayer) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> exoPlayer.pause()
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> exoPlayer.pause()
                 Lifecycle.Event.ON_RESUME -> if (streamError == null) exoPlayer.playWhenReady = true
                 else -> Unit
             }
@@ -190,7 +197,7 @@ fun TvPlayerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
             activity?.window?.let { win ->
                 WindowCompat.getInsetsController(win, win.decorView)
                     .show(WindowInsetsCompat.Type.systemBars())
@@ -522,7 +529,7 @@ fun TvPlayerScreen(
                                     listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
                                 )
                             )
-                            .then(if (isFullscreen) Modifier.statusBarsPadding() else Modifier)
+                            .then(if (inFullscreen) Modifier.statusBarsPadding() else Modifier)
                             .padding(horizontal = 6.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -544,7 +551,7 @@ fun TvPlayerScreen(
                                     tint = Color.White,
                                 )
                             }
-                            if (isFullscreen) {
+                            if (inFullscreen) {
                                 Text(
                                     text = channel.name,
                                     style = MaterialTheme.typography.titleMedium,
@@ -608,7 +615,7 @@ fun TvPlayerScreen(
                                     listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
                                 )
                             )
-                            .then(if (isFullscreen) Modifier.navigationBarsPadding() else Modifier)
+                            .then(if (inFullscreen) Modifier.navigationBarsPadding() else Modifier)
                             .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -632,8 +639,8 @@ fun TvPlayerScreen(
                             modifier = Modifier.testTag("tv_player_fullscreen_button"),
                         ) {
                             Icon(
-                                imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                contentDescription = if (isFullscreen) "Exit fullscreen" else "Fullscreen",
+                                imageVector = if (inFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                contentDescription = if (inFullscreen) "Exit fullscreen" else "Fullscreen",
                                 tint = Color.White,
                             )
                         }
@@ -646,11 +653,11 @@ fun TvPlayerScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(if (isFullscreen) Color.Black else MaterialTheme.colorScheme.background)
-            .then(if (isFullscreen) Modifier else Modifier.statusBarsPadding()),
+            .background(if (inFullscreen) Color.Black else MaterialTheme.colorScheme.background)
+            .then(if (inFullscreen) Modifier else Modifier.statusBarsPadding()),
     ) {
         videoSurface(
-            if (isFullscreen) {
+            if (inFullscreen) {
                 Modifier.fillMaxSize()
             } else {
                 Modifier
@@ -659,7 +666,7 @@ fun TvPlayerScreen(
             }
         )
 
-        if (!isFullscreen) {
+        if (!inFullscreen) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()

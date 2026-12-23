@@ -184,9 +184,8 @@ object AdBlocker {
     fun isBlocked(host: String?): Boolean {
         if (host.isNullOrBlank()) return false
         val cleanHost = host.lowercase()
-        return blockedHosts.any { blocked ->
-            cleanHost == blocked || cleanHost.endsWith(".$blocked")
-        }
+        if (cleanHost in blockedHosts) return true
+        return blockedHosts.any { blocked -> cleanHost.endsWith(".$blocked") }
     }
 
     fun emptyResponse(): WebResourceResponse =
@@ -247,20 +246,20 @@ object AdBlocker {
                     } catch (e) {}
                 }
 
-                var raf = null;
+                var timer = null;
                 function scheduleSync() {
-                    if (raf) return;
-                    raf = (doc.defaultView || window).requestAnimationFrame(function() {
-                        raf = null;
+                    if (timer) return;
+                    timer = (doc.defaultView || window).setTimeout(function() {
+                        timer = null;
                         syncMenuFlag();
-                    });
+                    }, 220);
                 }
 
                 try {
                     var obs = new MutationObserver(scheduleSync);
-                    obs.observe(doc.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'aria-expanded', 'data-state'] });
+                    obs.observe(doc.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'aria-hidden', 'aria-expanded', 'data-state'] });
                 } catch (e) {}
-                doc.addEventListener('click', function() { setTimeout(syncMenuFlag, 30); }, true);
+                doc.addEventListener('click', function() { setTimeout(syncMenuFlag, 60); }, true);
                 syncMenuFlag();
             }
 
@@ -300,11 +299,15 @@ object AdBlocker {
                 v.addEventListener('error', function() { window.__netflikVideoState = 'DEAD_ERROR'; });
             }
 
+            var boundCount = 0;
             function scan(doc) {
                 if (!doc) return;
                 try {
                     var vids = doc.querySelectorAll('video');
-                    for (var i = 0; i < vids.length; i++) bindVideo(vids[i]);
+                    for (var i = 0; i < vids.length; i++) {
+                        if (!vids[i].__netflikBound) boundCount++;
+                        bindVideo(vids[i]);
+                    }
                     var frames = doc.querySelectorAll('iframe');
                     for (var j = 0; j < frames.length; j++) {
                         try {
@@ -315,10 +318,22 @@ object AdBlocker {
             }
 
             scan(document);
-            try {
-                var mo = new MutationObserver(function() { scan(document); });
-                mo.observe(document.documentElement, { childList: true, subtree: true });
-            } catch (e) {}
+            if (boundCount === 0) {
+                try {
+                    var scanTimer = null;
+                    var mo = new MutationObserver(function() {
+                        if (scanTimer) return;
+                        scanTimer = setTimeout(function() {
+                            scanTimer = null;
+                            scan(document);
+                            if (boundCount > 0) {
+                                try { mo.disconnect(); } catch (e) {}
+                            }
+                        }, 450);
+                    });
+                    mo.observe(document.documentElement, { childList: true, subtree: true });
+                } catch (e) {}
+            }
         })();
     """
 
@@ -650,7 +665,13 @@ fun EmbedPlayerScreen(
     DisposableEffect(lifecycleOwner, webViewRef) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> webViewRef?.onPause()
+                Lifecycle.Event.ON_PAUSE -> {
+                    webViewRef?.evaluateJavascript(
+                        "(function(){try{document.querySelectorAll('video').forEach(function(v){v.pause();});}catch(e){}})();",
+                        null,
+                    )
+                    webViewRef?.onPause()
+                }
                 Lifecycle.Event.ON_RESUME -> webViewRef?.onResume()
                 else -> Unit
             }

@@ -236,10 +236,14 @@ fun TvModeScreen(
             isFilteringChannels = false
             return@LaunchedEffect
         }
+        if (indexedChannels.size != allChannels.size) {
+            isFilteringChannels = true
+            return@LaunchedEffect
+        }
         isFilteringChannels = true
         val (ranked, suggestions) = withContext(Dispatchers.Default) {
             val rawQ = debouncedQuery.trim()
-            val indexReady = indexedChannels.size == allChannels.size
+            val indexReady = true
             val base: List<TvIndexedChannel> = if (indexReady) {
                 indexedChannels.filter { idx ->
                     val ch = idx.channel

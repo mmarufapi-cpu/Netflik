@@ -363,7 +363,7 @@ fun HomeScreen(
                             val byWidth = maxWidth * 1.50f
                             minOf(byHeight, byWidth).coerceIn(480.dp, 680.dp)
                         } else {
-                            (maxHeight * 0.74f).coerceIn(390.dp, 580.dp)
+                            (maxHeight * 0.78f).coerceIn(280.dp, 580.dp)
                         }
                     }
 

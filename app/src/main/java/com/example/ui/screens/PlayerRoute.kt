@@ -91,6 +91,9 @@ import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.data.EpisodeItem
 import com.example.data.MediaItem
@@ -140,6 +143,21 @@ fun PlayerRoute(
     val view = LocalView.current
     val configuration = LocalConfiguration.current
     val isDeviceLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleResumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            isLifecycleResumed = when (event) {
+                Lifecycle.Event.ON_RESUME -> true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> false
+                else -> isLifecycleResumed
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
     val usableSources = remember(args.item.isMovie, args.imdbId) {
         StreamSources.sources.filter { src ->
@@ -398,11 +416,12 @@ fun PlayerRoute(
         }
     }
 
-    // Keep unified Play/Pause icon in sync with underlying HTML5 video state
-    LaunchedEffect(embedUrl, isStreamConfirmedWorking, allAutoFailed) {
-        if (embedUrl == null || !isStreamConfirmedWorking || allAutoFailed) return@LaunchedEffect
+    // Keep unified Play/Pause icon in sync while active (pauses in background to save battery)
+    LaunchedEffect(embedUrl, isStreamConfirmedWorking, allAutoFailed, isLifecycleResumed, overlayControlsVisible) {
+        if (embedUrl == null || !isStreamConfirmedWorking || allAutoFailed || !isLifecycleResumed) return@LaunchedEffect
+        val intervalMs = if (overlayControlsVisible) 2800L else 7500L
         while (true) {
-            delay(3500L)
+            delay(intervalMs)
             probeSignal += 1
         }
     }
@@ -428,7 +447,7 @@ fun PlayerRoute(
         if (isLandscapeFullscreen) {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         }
         onDispose {}
     }
@@ -436,7 +455,7 @@ fun PlayerRoute(
     DisposableEffect(Unit) {
         onDispose {
             dismissCustomViewIfAny()
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
             setImmersive(false)
         }
     }

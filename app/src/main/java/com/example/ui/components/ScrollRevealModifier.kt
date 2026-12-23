@@ -6,12 +6,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 
 /**
  * Lightweight, GPU-only scroll reveal & edge fade modifier for LazyColumn items.
- * Reads [listState.layoutInfo] strictly inside the graphicsLayer draw phase so scrolling
- * causes zero extra recompositions and negligible battery overhead.
- *
- * - Scrolling down: items entering from the bottom softly glide up and fade in;
- *   items exiting past the top gently fade out and lift upward.
- * - Scrolling up: symmetrical reverse transition.
+ * Reads [listState.layoutInfo] strictly inside the graphicsLayer draw phase with zero
+ * lambda allocations and an identity fast-path so steady on-screen rows never trigger
+ * offscreen alpha compositing layers.
  */
 fun Modifier.scrollRevealItem(
     listState: LazyListState,
@@ -27,13 +24,25 @@ fun Modifier.scrollRevealItem(
         val viewportHeight = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).toFloat()
         if (viewportHeight <= 0f) return@graphicsLayer
 
-        val info = layoutInfo.visibleItemsInfo.firstOrNull { it.key == itemKey } ?: return@graphicsLayer
-        val itemTop = (info.offset - layoutInfo.viewportStartOffset).toFloat()
-        val itemBottom = itemTop + info.size.toFloat()
+        val visibleItems = layoutInfo.visibleItemsInfo
+        var matchedTop = 0f
+        var matchedSize = 0f
+        var found = false
+        for (i in visibleItems.indices) {
+            val item = visibleItems[i]
+            if (item.key == itemKey) {
+                matchedTop = (item.offset - layoutInfo.viewportStartOffset).toFloat()
+                matchedSize = item.size.toFloat()
+                found = true
+                break
+            }
+        }
+        if (!found) return@graphicsLayer
+        val itemBottom = matchedTop + matchedSize
 
         // Smooth bottom entry reveal (as item rises into view from bottom edge)
         val bottomZone = (viewportHeight * bottomRevealFraction).coerceAtLeast(1f)
-        val bottomProgress = ((viewportHeight - itemTop) / bottomZone).coerceIn(0f, 1f)
+        val bottomProgress = ((viewportHeight - matchedTop) / bottomZone).coerceIn(0f, 1f)
         val easedBottom = 1f - (1f - bottomProgress) * (1f - bottomProgress)
 
         // Smooth top exit blend (as item glides out toward top edge)
@@ -41,9 +50,16 @@ fun Modifier.scrollRevealItem(
         val topProgress = (itemBottom / topZone).coerceIn(0f, 1f)
         val easedTop = topProgress * topProgress
 
-        val combinedVisibility = minOf(easedBottom, easedTop)
-        alpha = 0.34f + (0.66f * combinedVisibility)
+        val combinedVisibility = if (easedBottom < easedTop) easedBottom else easedTop
+        if (combinedVisibility >= 0.995f) {
+            alpha = 1f
+            translationY = 0f
+            scaleX = 1f
+            scaleY = 1f
+            return@graphicsLayer
+        }
 
+        alpha = 0.34f + (0.66f * combinedVisibility)
         val bottomShift = (1f - easedBottom) * maxShiftPx
         val topShift = -(1f - easedTop) * (maxShiftPx * 0.45f)
         translationY = bottomShift + topShift

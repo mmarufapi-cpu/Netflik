@@ -28,7 +28,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,13 +46,61 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.delay
 
 /**
- * Lightweight, GPU-composited skeleton shimmer pulse that animates on the render thread
- * with zero per-frame Brush allocations so skeleton screens never lag or stutter.
+ * Shared shimmer alpha clock so skeleton screens run a single GPU animation instead of 15–25
+ * parallel infinite transitions (dramatically lower heat & battery draw with identical visuals).
+ */
+private val LocalSharedShimmerAlpha = compositionLocalOf<Float?> { null }
+
+@Composable
+private fun ProvideSharedShimmerClock(content: @Composable () -> Unit) {
+    val isDark = LocalIsDarkTheme.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isResumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            isResumed = when (event) {
+                Lifecycle.Event.ON_RESUME -> true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> false
+                else -> isResumed
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val staticAlpha = if (isDark) 0.65f else 0.78f
+    val pulse = if (isResumed) {
+        val transition = rememberInfiniteTransition(label = "shared_shimmer")
+        val value by transition.animateFloat(
+            initialValue = if (isDark) 0.44f else 0.56f,
+            targetValue = if (isDark) 0.88f else 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1050, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "shared_shimmer_alpha",
+        )
+        value
+    } else {
+        staticAlpha
+    }
+
+    CompositionLocalProvider(LocalSharedShimmerAlpha provides pulse, content = content)
+}
+
+/**
+ * Lightweight, GPU-composited skeleton shimmer pulse that reuses [LocalSharedShimmerAlpha]
+ * when available and pauses automatically when the app is backgrounded.
  */
 fun Modifier.shimmerEffect(): Modifier = composed {
     val isDark = LocalIsDarkTheme.current
@@ -58,17 +109,42 @@ fun Modifier.shimmerEffect(): Modifier = composed {
     } else {
         Color(0xFFE6E6EC)
     }
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val pulse by transition.animateFloat(
-        initialValue = if (isDark) 0.44f else 0.55f,
-        targetValue = if (isDark) 0.90f else 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "shimmer_alpha",
-    )
-    graphicsLayer { alpha = pulse }
+    val sharedAlpha = LocalSharedShimmerAlpha.current
+    val resolvedAlpha = if (sharedAlpha != null) {
+        sharedAlpha
+    } else {
+        val lifecycleOwner = LocalLifecycleOwner.current
+        var isResumed by remember {
+            mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        }
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                isResumed = when (event) {
+                    Lifecycle.Event.ON_RESUME -> true
+                    Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> false
+                    else -> isResumed
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+        if (isResumed) {
+            val transition = rememberInfiniteTransition(label = "shimmer")
+            val pulse by transition.animateFloat(
+                initialValue = if (isDark) 0.44f else 0.56f,
+                targetValue = if (isDark) 0.88f else 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1050, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "shimmer_alpha",
+            )
+            pulse
+        } else {
+            if (isDark) 0.65f else 0.78f
+        }
+    }
+    graphicsLayer { alpha = resolvedAlpha }
         .background(base)
 }
 
@@ -138,108 +214,111 @@ fun DelayedNetflikPlaceholder(
 
 @Composable
 fun HomeSkeletonView(modifier: Modifier = Modifier) {
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-    ) {
-        val visibleCols = when {
-            maxWidth >= 840.dp -> 6
-            maxWidth >= 600.dp -> 4
-            else -> 3
-        }
-        val gap = 10.dp
-        val sidePad = 18.dp
-        val cardWidth = ((maxWidth - sidePad * 2 - gap * (visibleCols - 1)) / visibleCols)
-            .coerceAtLeast(88.dp)
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 128.dp),
-            userScrollEnabled = true,
-            verticalArrangement = Arrangement.spacedBy(22.dp),
+    ProvideSharedShimmerClock {
+        BoxWithConstraints(
+            modifier = modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
         ) {
-            item(key = "skeleton_hero") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(440.dp),
-                ) {
-                    NetflikImagePlaceholder(
-                        modifier = Modifier.fillMaxSize(),
-                        animated = true,
-                        logoFraction = 0.16f,
-                    )
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(210.dp)
-                                .height(32.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .shimmerEffect(),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(120.dp)
-                                .height(14.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .shimmerEffect(),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(156.dp)
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(21.dp))
-                                .shimmerEffect(),
-                        )
-                    }
-                }
+            val visibleCols = when {
+                maxWidth >= 840.dp -> 6
+                maxWidth >= 600.dp -> 4
+                else -> 3
             }
+            val gap = 10.dp
+            val sidePad = 18.dp
+            val cardWidth = ((maxWidth - sidePad * 2 - gap * (visibleCols - 1)) / visibleCols)
+                .coerceAtLeast(88.dp)
+            val heroHeight = if (maxWidth > maxHeight) (maxHeight * 0.72f).coerceIn(220.dp, 420.dp) else 440.dp
 
-            items(4, key = { "skeleton_row_$it" }) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 128.dp),
+                userScrollEnabled = true,
+                verticalArrangement = Arrangement.spacedBy(22.dp),
+            ) {
+                item(key = "skeleton_hero") {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = sidePad),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                            .height(heroHeight),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(148.dp)
-                                .height(20.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .shimmerEffect(),
+                        NetflikImagePlaceholder(
+                            modifier = Modifier.fillMaxSize(),
+                            animated = true,
+                            logoFraction = 0.16f,
                         )
-                        Box(
+                        Column(
                             modifier = Modifier
-                                .width(64.dp)
-                                .height(14.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .shimmerEffect(),
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = sidePad),
-                        horizontalArrangement = Arrangement.spacedBy(gap),
-                    ) {
-                        items(visibleCols) {
-                            NetflikImagePlaceholder(
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
                                 modifier = Modifier
-                                    .width(cardWidth)
-                                    .aspectRatio(2f / 3f)
-                                    .clip(RoundedCornerShape(10.dp)),
-                                animated = true,
-                                logoFraction = 0.28f,
+                                    .width(210.dp)
+                                    .height(32.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .shimmerEffect(),
                             )
+                            Box(
+                                modifier = Modifier
+                                    .width(120.dp)
+                                    .height(14.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .shimmerEffect(),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(156.dp)
+                                    .height(42.dp)
+                                    .clip(RoundedCornerShape(21.dp))
+                                    .shimmerEffect(),
+                            )
+                        }
+                    }
+                }
+
+                items(4, key = { "skeleton_row_$it" }) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = sidePad),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(148.dp)
+                                    .height(20.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .shimmerEffect(),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(64.dp)
+                                    .height(14.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .shimmerEffect(),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = sidePad),
+                            horizontalArrangement = Arrangement.spacedBy(gap),
+                        ) {
+                            items(visibleCols) {
+                                NetflikImagePlaceholder(
+                                    modifier = Modifier
+                                        .width(cardWidth)
+                                        .aspectRatio(2f / 3f)
+                                        .clip(RoundedCornerShape(10.dp)),
+                                    animated = true,
+                                    logoFraction = 0.28f,
+                                )
+                            }
                         }
                     }
                 }
@@ -250,41 +329,43 @@ fun HomeSkeletonView(modifier: Modifier = Modifier) {
 
 @Composable
 fun SearchSkeletonView(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .width(88.dp)
-                .height(14.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .shimmerEffect(),
-        )
-        repeat(4) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                repeat(3) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(2f / 3f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .shimmerEffect(),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.75f)
-                                .height(12.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .shimmerEffect(),
-                        )
+    ProvideSharedShimmerClock {
+        Column(
+            modifier = modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(88.dp)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .shimmerEffect(),
+            )
+            repeat(4) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    repeat(3) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(2f / 3f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .shimmerEffect(),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.75f)
+                                    .height(12.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .shimmerEffect(),
+                            )
+                        }
                     }
                 }
             }
@@ -294,72 +375,74 @@ fun SearchSkeletonView(modifier: Modifier = Modifier) {
 
 @Composable
 fun DetailSkeletonView(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(380.dp)
-                .shimmerEffect(),
-        )
+    ProvideSharedShimmerClock {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.72f)
-                    .height(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .fillMaxWidth()
+                    .height(380.dp)
                     .shimmerEffect(),
             )
-            Box(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth(0.48f)
-                    .height(16.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .shimmerEffect(),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
                 Box(
                     modifier = Modifier
-                        .weight(1.35f)
-                        .height(50.dp)
-                        .clip(RoundedCornerShape(25.dp))
+                        .fillMaxWidth(0.72f)
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
                         .shimmerEffect(),
                 )
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
-                        .clip(RoundedCornerShape(25.dp))
-                        .shimmerEffect(),
-                )
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            repeat(3) { idx ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(if (idx == 2) 0.6f else 1f)
-                        .height(14.dp)
+                        .fillMaxWidth(0.48f)
+                        .height(16.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .shimmerEffect(),
                 )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                repeat(4) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
                         modifier = Modifier
-                            .size(72.dp)
-                            .clip(CircleShape)
+                            .weight(1.35f)
+                            .height(50.dp)
+                            .clip(RoundedCornerShape(25.dp))
                             .shimmerEffect(),
                     )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .clip(RoundedCornerShape(25.dp))
+                            .shimmerEffect(),
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                repeat(3) { idx ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(if (idx == 2) 0.6f else 1f)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .shimmerEffect(),
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    repeat(4) {
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(CircleShape)
+                                .shimmerEffect(),
+                        )
+                    }
                 }
             }
         }
