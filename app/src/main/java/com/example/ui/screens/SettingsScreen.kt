@@ -67,17 +67,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.player.StreamSources
-import com.example.ui.components.CustomizationSheet
 import com.example.ui.components.NetflikLockup
 import com.example.ui.components.NetflikNavIcons
 import com.example.ui.components.ShareAppDialog
 import com.example.ui.components.openTmdbTokenPage
-import com.example.ui.theme.AccentColorOption
-import com.example.ui.theme.AppFontOption
-import com.example.ui.theme.AppearanceConfig
-import com.example.ui.theme.HeroFontOption
-import com.example.ui.theme.HeroTitleMode
-import com.example.ui.theme.TextScaleOption
 
 @Composable
 fun SettingsScreen(
@@ -97,22 +90,12 @@ fun SettingsScreen(
     onOpenTvMode: () -> Unit = {},
     remindersEnabled: Boolean = true,
     onToggleReminders: (Boolean) -> Unit = {},
-    appearanceConfig: AppearanceConfig = AppearanceConfig(),
-    onSelectAppFont: (AppFontOption) -> Unit = {},
-    onSelectHeroFont: (HeroFontOption) -> Unit = {},
-    onSelectHeroTitleMode: (HeroTitleMode) -> Unit = {},
-    onSelectAccentColor: (AccentColorOption) -> Unit = {},
-    onSelectTextScale: (TextScaleOption) -> Unit = {},
-    onToggleScrollAnimations: (Boolean) -> Unit = {},
-    onToggleHeroAutoRotate: (Boolean) -> Unit = {},
-    onResetAppearanceDefaults: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     var showSourcePicker by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
-    var showCustomizationSheet by remember { mutableStateOf(false) }
 
     val reminderPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -180,15 +163,6 @@ fun SettingsScreen(
             AppearanceSelectorRow(
                 selectedMode = themeMode,
                 onSelectMode = onSelectThemeMode,
-            )
-        }
-
-        item(key = "setting_customize") {
-            SettingsArrowRow(
-                title = "Customize",
-                subtitle = "${appearanceConfig.appFont.label} · ${appearanceConfig.heroFont.label} · ${appearanceConfig.accentColor.label}",
-                onClick = { showCustomizationSheet = true },
-                testTag = "settings_customize_row",
             )
         }
 
@@ -295,22 +269,6 @@ fun SettingsScreen(
 
     if (showShareDialog) {
         ShareAppDialog(onDismiss = { showShareDialog = false })
-    }
-
-    if (showCustomizationSheet) {
-        CustomizationSheet(
-            config = appearanceConfig,
-            onSelectThemeMode = onSelectThemeMode,
-            onSelectAppFont = onSelectAppFont,
-            onSelectHeroFont = onSelectHeroFont,
-            onSelectHeroTitleMode = onSelectHeroTitleMode,
-            onSelectAccentColor = onSelectAccentColor,
-            onSelectTextScale = onSelectTextScale,
-            onToggleScrollAnimations = onToggleScrollAnimations,
-            onToggleHeroAutoRotate = onToggleHeroAutoRotate,
-            onResetDefaults = onResetAppearanceDefaults,
-            onDismiss = { showCustomizationSheet = false },
-        )
     }
 
     if (showSourcePicker) {

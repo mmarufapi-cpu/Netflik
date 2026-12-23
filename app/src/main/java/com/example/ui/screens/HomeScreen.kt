@@ -120,8 +120,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.components.scrollRevealItem
 import com.example.ui.components.shimmerEffect
-import com.example.ui.theme.HeroTitleMode
-import com.example.ui.theme.LocalAppearanceConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -190,7 +188,6 @@ fun HomeScreen(
             )
             is HomeUiState.Success -> {
                 val feed = state.feed
-                val appearance = LocalAppearanceConfig.current
                 val lifecycleOwner = LocalLifecycleOwner.current
                 var isLifecycleResumed by remember {
                     mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
@@ -395,7 +392,7 @@ fun HomeScreen(
                                 onOpenTvMode = onOpenTvMode,
                                 onOpenTokenDialog = onOpenTokenDialog,
                                 onLoadTitleLogo = onLoadTitleLogo,
-                                autoRotateEnabled = appearance.heroAutoRotate && isLifecycleResumed && isHeroOnScreen,
+                                autoRotateEnabled = isLifecycleResumed && isHeroOnScreen,
                             )
                         }
 
@@ -455,7 +452,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "recommendation_row",
-                                            enabled = appearance.scrollAnimations,
+                                            enabled = true,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -475,7 +472,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "top_rated",
-                                            enabled = appearance.scrollAnimations,
+                                            enabled = true,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -495,7 +492,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "trending_movies",
-                                            enabled = appearance.scrollAnimations,
+                                            enabled = true,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -515,7 +512,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "trending_tv",
-                                            enabled = appearance.scrollAnimations,
+                                            enabled = true,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -535,7 +532,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "kids_row",
-                                            enabled = appearance.scrollAnimations,
+                                            enabled = true,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -555,7 +552,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "now_playing_movies",
-                                            enabled = appearance.scrollAnimations,
+                                            enabled = true,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -575,7 +572,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "popular_movies",
-                                            enabled = appearance.scrollAnimations,
+                                            enabled = true,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -595,7 +592,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "airing_today_tv",
-                                            enabled = appearance.scrollAnimations,
+                                            enabled = true,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -615,7 +612,7 @@ fun HomeScreen(
                                         modifier = Modifier.scrollRevealItem(
                                             listState = listState,
                                             itemKey = "popular_tv",
-                                            enabled = appearance.scrollAnimations,
+                                            enabled = true,
                                         ),
                                     ) {
                                         MediaSectionRow(
@@ -649,7 +646,7 @@ fun HomeScreen(
                                     modifier = Modifier.scrollRevealItem(
                                         listState = listState,
                                         itemKey = secKey,
-                                        enabled = appearance.scrollAnimations,
+                                        enabled = true,
                                     ),
                                 ) {
                                     MediaSectionRow(
@@ -732,7 +729,7 @@ fun HomeScreen(
                                         .scrollRevealItem(
                                             listState = listState,
                                             itemKey = rowKey,
-                                            enabled = appearance.scrollAnimations,
+                                            enabled = true,
                                             topFadeHeightFraction = 0.14f,
                                             bottomRevealFraction = 0.18f,
                                             maxShiftPx = 22f,
@@ -936,7 +933,6 @@ private fun NetflikHeroSection(
     onLoadTitleLogo: suspend (MediaItem) -> String? = { null },
     autoRotateEnabled: Boolean = true,
 ) {
-    val appearance = LocalAppearanceConfig.current
     var showMoreDropdown by remember { mutableStateOf(false) }
     var activeHeroItem by remember(filterKey, items) { mutableStateOf(items.firstOrNull()) }
     var activeHeroIndex by remember(filterKey, items.size) { mutableIntStateOf(0) }
@@ -1392,8 +1388,7 @@ private fun NetflikHeroSection(
 
         // Cache logo URLs per media item key so swiping back never flickers or re-fetches
         val heroLogoMap = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
-        LaunchedEffect(activeHeroItem?.uniqueKey, items, appearance.heroTitleMode) {
-            if (appearance.heroTitleMode == HeroTitleMode.ALWAYS_TEXT) return@LaunchedEffect
+        LaunchedEffect(activeHeroItem?.uniqueKey, items) {
             val active = activeHeroItem ?: return@LaunchedEffect
             if (active.uniqueKey !in heroLogoMap) {
                 val url = runCatching { onLoadTitleLogo(active) }.getOrNull()
@@ -1421,12 +1416,7 @@ private fun NetflikHeroSection(
                     .fillMaxWidth()
                     .padding(start = 24.dp, end = 24.dp, bottom = if (isCompactHero) 38.dp else 46.dp),
             ) { (displayItem, displayLabel) ->
-                val displayLogoUrl = if (appearance.heroTitleMode == HeroTitleMode.ALWAYS_TEXT) {
-                    null
-                } else {
-                    heroLogoMap[displayItem.uniqueKey]?.takeIf { it.isNotBlank() }
-                }
-                val isSerifHero = appearance.heroFont == com.example.ui.theme.HeroFontOption.PLAYFAIR
+                val displayLogoUrl = heroLogoMap[displayItem.uniqueKey]?.takeIf { it.isNotBlank() }
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1434,7 +1424,7 @@ private fun NetflikHeroSection(
                 ) {
                     val fallbackTitle: @Composable () -> Unit = {
                         Text(
-                            text = if (isSerifHero) displayItem.title else displayItem.title.uppercase(),
+                            text = displayItem.title.uppercase(),
                             style = if (isCompactHero) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displayLarge,
                             color = Color.White,
                             textAlign = TextAlign.Center,

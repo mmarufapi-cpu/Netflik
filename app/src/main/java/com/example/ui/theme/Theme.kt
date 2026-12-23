@@ -10,19 +10,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
 val LocalIsDarkTheme = compositionLocalOf { true }
-val LocalAppearanceConfig = compositionLocalOf { AppearanceConfig() }
 
-private fun buildDarkColorScheme(accent: AccentColorOption) = darkColorScheme(
-    primary = accent.color,
+private val NetflikDarkColorScheme = darkColorScheme(
+    primary = NetflikRed,
     onPrimary = Color.White,
-    primaryContainer = accent.darkContainer,
+    primaryContainer = NetflikRedContainerDark,
     onPrimaryContainer = Color.White.copy(alpha = 0.92f),
     secondary = NetflikGold,
     onSecondary = NetflikDarkBackground,
@@ -49,11 +47,11 @@ private fun buildDarkColorScheme(accent: AccentColorOption) = darkColorScheme(
     onError = Color(0xFF2B0000),
 )
 
-private fun buildLightColorScheme(accent: AccentColorOption) = lightColorScheme(
-    primary = accent.color,
+private val NetflikLightColorScheme = lightColorScheme(
+    primary = NetflikRed,
     onPrimary = Color.White,
-    primaryContainer = accent.lightContainer,
-    onPrimaryContainer = accent.lightOnContainer,
+    primaryContainer = NetflikRedContainerLight,
+    onPrimaryContainer = NetflikRedDark,
     secondary = NetflikGold,
     onSecondary = Color.White,
     secondaryContainer = NetflikLightSurface,
@@ -89,7 +87,6 @@ private val NetflikShapes = Shapes(
 @Composable
 fun StreambertTheme(
     darkTheme: Boolean = true,
-    appearance: AppearanceConfig = AppearanceConfig(),
     content: @Composable () -> Unit,
 ) {
     val view = LocalView.current
@@ -105,25 +102,12 @@ fun StreambertTheme(
         }
     }
 
-    val colorScheme = remember(darkTheme, appearance.accentColor) {
-        if (darkTheme) buildDarkColorScheme(appearance.accentColor)
-        else buildLightColorScheme(appearance.accentColor)
-    }
-    val typography = remember(appearance.appFont, appearance.heroFont, appearance.textScale) {
-        buildNetflikTypography(
-            appFontOption = appearance.appFont,
-            heroFontOption = appearance.heroFont,
-            scale = appearance.textScale.factor,
-        )
-    }
+    val colorScheme = if (darkTheme) NetflikDarkColorScheme else NetflikLightColorScheme
 
-    CompositionLocalProvider(
-        LocalIsDarkTheme provides darkTheme,
-        LocalAppearanceConfig provides appearance,
-    ) {
+    CompositionLocalProvider(LocalIsDarkTheme provides darkTheme) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = typography,
+            typography = StreambertTypography,
             shapes = NetflikShapes,
             content = content,
         )

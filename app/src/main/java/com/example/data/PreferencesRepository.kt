@@ -15,12 +15,6 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
-import com.example.ui.theme.AccentColorOption
-import com.example.ui.theme.AppFontOption
-import com.example.ui.theme.AppearanceConfig
-import com.example.ui.theme.HeroFontOption
-import com.example.ui.theme.HeroTitleMode
-import com.example.ui.theme.TextScaleOption
 import java.io.IOException
 
 private val Context.streambertDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -49,13 +43,6 @@ class PreferencesRepository(private val context: Context) {
         val KEY_LAST_APP_OPEN_MS = longPreferencesKey("last_app_open_ms")
         val KEY_LAST_REMINDER_INDEX = intPreferencesKey("last_reminder_index")
         val KEY_NOTIF_PROMPT_SHOWN = booleanPreferencesKey("notif_prompt_shown")
-        val KEY_APP_FONT = stringPreferencesKey("custom_app_font")
-        val KEY_HERO_FONT = stringPreferencesKey("custom_hero_font")
-        val KEY_HERO_TITLE_MODE = stringPreferencesKey("custom_hero_title_mode")
-        val KEY_ACCENT_COLOR = stringPreferencesKey("custom_accent_color")
-        val KEY_TEXT_SCALE = stringPreferencesKey("custom_text_scale")
-        val KEY_SCROLL_ANIMATIONS = booleanPreferencesKey("custom_scroll_animations")
-        val KEY_HERO_AUTO_ROTATE = booleanPreferencesKey("custom_hero_auto_rotate")
         const val MAX_HISTORY = 15
         const val MAX_SEARCHES = 8
     }
@@ -143,65 +130,6 @@ class PreferencesRepository(private val context: Context) {
 
     val notificationPromptShown: Flow<Boolean> = safeData.map { prefs ->
         prefs[KEY_NOTIF_PROMPT_SHOWN] ?: false
-    }
-
-    val appearanceConfig: Flow<AppearanceConfig> = safeData.map { prefs ->
-        val theme = prefs[KEY_THEME_MODE] ?: when (prefs[KEY_DARK_MODE]) {
-            false -> "light"
-            else -> "dark"
-        }
-        AppearanceConfig(
-            themeMode = theme,
-            appFont = AppFontOption.fromId(prefs[KEY_APP_FONT]),
-            heroFont = HeroFontOption.fromId(prefs[KEY_HERO_FONT]),
-            heroTitleMode = HeroTitleMode.fromId(prefs[KEY_HERO_TITLE_MODE]),
-            accentColor = AccentColorOption.fromId(prefs[KEY_ACCENT_COLOR]),
-            textScale = TextScaleOption.fromId(prefs[KEY_TEXT_SCALE]),
-            scrollAnimations = prefs[KEY_SCROLL_ANIMATIONS] ?: true,
-            heroAutoRotate = prefs[KEY_HERO_AUTO_ROTATE] ?: true,
-        )
-    }
-
-    suspend fun setAppFont(option: AppFontOption) {
-        context.streambertDataStore.edit { it[KEY_APP_FONT] = option.id }
-    }
-
-    suspend fun setHeroFont(option: HeroFontOption) {
-        context.streambertDataStore.edit { it[KEY_HERO_FONT] = option.id }
-    }
-
-    suspend fun setHeroTitleMode(mode: HeroTitleMode) {
-        context.streambertDataStore.edit { it[KEY_HERO_TITLE_MODE] = mode.id }
-    }
-
-    suspend fun setAccentColor(option: AccentColorOption) {
-        context.streambertDataStore.edit { it[KEY_ACCENT_COLOR] = option.id }
-    }
-
-    suspend fun setTextScale(option: TextScaleOption) {
-        context.streambertDataStore.edit { it[KEY_TEXT_SCALE] = option.id }
-    }
-
-    suspend fun setScrollAnimations(enabled: Boolean) {
-        context.streambertDataStore.edit { it[KEY_SCROLL_ANIMATIONS] = enabled }
-    }
-
-    suspend fun setHeroAutoRotate(enabled: Boolean) {
-        context.streambertDataStore.edit { it[KEY_HERO_AUTO_ROTATE] = enabled }
-    }
-
-    suspend fun resetAppearanceDefaults() {
-        context.streambertDataStore.edit { prefs ->
-            prefs[KEY_THEME_MODE] = "dark"
-            prefs[KEY_DARK_MODE] = true
-            prefs[KEY_APP_FONT] = AppFontOption.DM_SANS.id
-            prefs[KEY_HERO_FONT] = HeroFontOption.BEBAS_NEUE.id
-            prefs[KEY_HERO_TITLE_MODE] = HeroTitleMode.LOGO_OR_TEXT.id
-            prefs[KEY_ACCENT_COLOR] = AccentColorOption.NETFLIK_RED.id
-            prefs[KEY_TEXT_SCALE] = TextScaleOption.NORMAL.id
-            prefs[KEY_SCROLL_ANIMATIONS] = true
-            prefs[KEY_HERO_AUTO_ROTATE] = true
-        }
     }
 
     suspend fun setEngagementRemindersEnabled(enabled: Boolean) {

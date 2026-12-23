@@ -6,6 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -18,20 +20,40 @@ import kotlin.random.Random
 
 class TmdbRepository(
     private val client: OkHttpClient = OkHttpClient.Builder()
+        .dispatcher(
+            Dispatcher().apply {
+                maxRequests = 48
+                maxRequestsPerHost = 12
+            }
+        )
+        .connectionPool(ConnectionPool(12, 2, TimeUnit.MINUTES))
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build(),
 ) {
+
+    private companion object {
+        const val CACHE_TTL_MS = 5L * 60L * 1000L
+        const val MAX_CACHE_ENTRIES = 160
+    }
+
+    private data class CachedBody(val body: String, val storedAtMs: Long)
+
+    private val responseCache = ConcurrentHashMap<String, CachedBody>()
 
     @Volatile
     private var customToken: String = ""
 
     fun updateCustomToken(token: String) {
         val trimmed = token.trim()
-        customToken = if (trimmed.startsWith("Bearer ", ignoreCase = true)) {
+        val next = if (trimmed.startsWith("Bearer ", ignoreCase = true)) {
             trimmed.substring(7).trim()
         } else {
             trimmed
+        }
+        if (next != customToken) {
+            customToken = next
+            responseCache.clear()
         }
     }
 
@@ -89,6 +111,15 @@ class TmdbRepository(
         }
 
         val url = "${StreamSources.TMDB_BASE}$path"
+        val now = System.currentTimeMillis()
+        responseCache[url]?.let { cached ->
+            if (now - cached.storedAtMs < CACHE_TTL_MS) {
+                return@withContext ApiResult.Success(JSONObject(cached.body))
+            } else {
+                responseCache.remove(url)
+            }
+        }
+
         val request = Request.Builder()
             .url(url)
             .addHeader("Authorization", "Bearer ${readToken()}")
@@ -112,6 +143,14 @@ class TmdbRepository(
                         )
                     }
                 }
+                if (responseCache.size >= MAX_CACHE_ENTRIES) {
+                    val cutoff = System.currentTimeMillis() - CACHE_TTL_MS
+                    responseCache.entries.removeAll { it.value.storedAtMs < cutoff }
+                    if (responseCache.size >= MAX_CACHE_ENTRIES) {
+                        responseCache.clear()
+                    }
+                }
+                responseCache[url] = CachedBody(bodyString, System.currentTimeMillis())
                 ApiResult.Success(JSONObject(bodyString))
             }
         } catch (e: CancellationException) {

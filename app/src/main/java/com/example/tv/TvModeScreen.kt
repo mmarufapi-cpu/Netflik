@@ -132,7 +132,6 @@ import coil.compose.SubcomposeAsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.example.R
-import com.example.ui.components.CustomizationSheet
 import com.example.ui.components.DelayedNetflikPlaceholder
 import com.example.ui.components.NetflikImagePlaceholder
 import com.example.ui.components.ShareAppDialog
@@ -140,18 +139,11 @@ import com.example.ui.components.rememberCollapsibleNavState
 import com.example.ui.components.scrollRevealItem
 import com.example.ui.components.shimmerEffect
 import com.example.ui.screens.AppearanceSelectorRow
-import com.example.ui.theme.AccentColorOption
-import com.example.ui.theme.AppFontOption
-import com.example.ui.theme.AppearanceConfig
-import com.example.ui.theme.HeroFontOption
-import com.example.ui.theme.HeroTitleMode
-import com.example.ui.theme.LocalAppearanceConfig
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.NetflikDarkNavBarBg
 import com.example.ui.theme.NetflikDarkNavInactive
 import com.example.ui.theme.NetflikLightNavBarBg
 import com.example.ui.theme.NetflikLightNavInactive
-import com.example.ui.theme.TextScaleOption
 
 @Composable
 fun TvModeScreen(
@@ -170,15 +162,6 @@ fun TvModeScreen(
     onAddRecentSearch: (String) -> Unit = {},
     onRemoveRecentSearch: (String) -> Unit = {},
     onClearRecentSearches: () -> Unit = {},
-    appearanceConfig: AppearanceConfig = AppearanceConfig(),
-    onSelectAppFont: (AppFontOption) -> Unit = {},
-    onSelectHeroFont: (HeroFontOption) -> Unit = {},
-    onSelectHeroTitleMode: (HeroTitleMode) -> Unit = {},
-    onSelectAccentColor: (AccentColorOption) -> Unit = {},
-    onSelectTextScale: (TextScaleOption) -> Unit = {},
-    onToggleScrollAnimations: (Boolean) -> Unit = {},
-    onToggleHeroAutoRotate: (Boolean) -> Unit = {},
-    onResetAppearanceDefaults: () -> Unit = {},
 ) {
     val context = LocalContext.current
     // Reuse the global Application ImageLoader (96MB disk cache, 25% memory cache, User-Agent, redirects, SVG support)
@@ -394,16 +377,7 @@ fun TvModeScreen(
                         TvTab.SETTINGS -> TvSettingsTab(
                             themeMode = themeMode,
                             autoSwitchStreams = autoSwitchStreams,
-                            appearanceConfig = appearanceConfig,
                             onSelectThemeMode = onSelectThemeMode,
-                            onSelectAppFont = onSelectAppFont,
-                            onSelectHeroFont = onSelectHeroFont,
-                            onSelectHeroTitleMode = onSelectHeroTitleMode,
-                            onSelectAccentColor = onSelectAccentColor,
-                            onSelectTextScale = onSelectTextScale,
-                            onToggleScrollAnimations = onToggleScrollAnimations,
-                            onToggleHeroAutoRotate = onToggleHeroAutoRotate,
-                            onResetAppearanceDefaults = onResetAppearanceDefaults,
                             onToggleAutoSwitch = onToggleAutoSwitch,
                             onBackToMovies = onExitTvMode,
                         )
@@ -522,7 +496,6 @@ private fun TvLiveFeedTab(
     onRetry: () -> Unit,
     onChannelClick: (TvChannel) -> Unit,
 ) {
-    val appearance = LocalAppearanceConfig.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -916,7 +889,7 @@ private fun TvLiveFeedTab(
                                 .scrollRevealItem(
                                     listState = listState,
                                     itemKey = rowKey,
-                                    enabled = appearance.scrollAnimations,
+                                    enabled = true,
                                     topFadeHeightFraction = 0.22f,
                                     bottomRevealFraction = 0.20f,
                                     maxShiftPx = 22f,
@@ -1568,7 +1541,6 @@ private fun TvFavoritesTab(
     onChannelClick: (TvChannel) -> Unit,
     onRemoveFavorite: (String) -> Unit,
 ) {
-    val appearance = LocalAppearanceConfig.current
     val favListState = rememberLazyListState()
     LazyColumn(
         state = favListState,
@@ -1647,7 +1619,7 @@ private fun TvFavoritesTab(
                         .scrollRevealItem(
                             listState = favListState,
                             itemKey = rowKey,
-                            enabled = appearance.scrollAnimations,
+                            enabled = true,
                             topFadeHeightFraction = 0.14f,
                             bottomRevealFraction = 0.18f,
                             maxShiftPx = 20f,
@@ -1725,22 +1697,12 @@ private fun TvFavoritesTab(
 private fun TvSettingsTab(
     themeMode: String,
     autoSwitchStreams: Boolean,
-    appearanceConfig: AppearanceConfig,
     onSelectThemeMode: (String) -> Unit,
-    onSelectAppFont: (AppFontOption) -> Unit,
-    onSelectHeroFont: (HeroFontOption) -> Unit,
-    onSelectHeroTitleMode: (HeroTitleMode) -> Unit,
-    onSelectAccentColor: (AccentColorOption) -> Unit,
-    onSelectTextScale: (TextScaleOption) -> Unit,
-    onToggleScrollAnimations: (Boolean) -> Unit,
-    onToggleHeroAutoRotate: (Boolean) -> Unit,
-    onResetAppearanceDefaults: () -> Unit,
     onToggleAutoSwitch: (Boolean) -> Unit,
     onBackToMovies: () -> Unit,
 ) {
     val isDark = LocalIsDarkTheme.current
     var showShareDialog by remember { mutableStateOf(false) }
-    var showCustomizationSheet by remember { mutableStateOf(false) }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -1777,44 +1739,6 @@ private fun TvSettingsTab(
                 selectedMode = themeMode,
                 onSelectMode = onSelectThemeMode,
             )
-        }
-
-        item(key = "tv_customize") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showCustomizationSheet = true }
-                    .testTag("tv_customize_row"),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 17.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Customize",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "${appearanceConfig.appFont.label} · ${appearanceConfig.heroFont.label} · ${appearanceConfig.accentColor.label}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
-            }
         }
 
         item(key = "tv_auto_switch") {
@@ -1917,22 +1841,6 @@ private fun TvSettingsTab(
 
     if (showShareDialog) {
         ShareAppDialog(onDismiss = { showShareDialog = false })
-    }
-
-    if (showCustomizationSheet) {
-        CustomizationSheet(
-            config = appearanceConfig,
-            onSelectThemeMode = onSelectThemeMode,
-            onSelectAppFont = onSelectAppFont,
-            onSelectHeroFont = onSelectHeroFont,
-            onSelectHeroTitleMode = onSelectHeroTitleMode,
-            onSelectAccentColor = onSelectAccentColor,
-            onSelectTextScale = onSelectTextScale,
-            onToggleScrollAnimations = onToggleScrollAnimations,
-            onToggleHeroAutoRotate = onToggleHeroAutoRotate,
-            onResetDefaults = onResetAppearanceDefaults,
-            onDismiss = { showCustomizationSheet = false },
-        )
     }
 }
 

@@ -5,9 +5,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -190,15 +194,132 @@ object M3uParser {
 }
 
 class IptvRepository(
+    private val cacheDir: File? = null,
     private val client: OkHttpClient = OkHttpClient.Builder()
+        .dispatcher(
+            Dispatcher().apply {
+                maxRequests = 24
+                maxRequestsPerHost = 8
+            }
+        )
+        .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build(),
 ) {
+    private companion object {
+        const val CACHE_FILE_NAME = "iptv_channels_cache.json"
+        const val DISK_CACHE_TTL_MS = 6L * 60L * 60L * 1000L
+    }
+
     @Volatile
     private var cachedChannels: List<TvChannel>? = null
+
+    private fun cacheFile(): File? = cacheDir?.let { File(it, CACHE_FILE_NAME) }
+
+    fun isDiskCacheFresh(): Boolean {
+        val file = cacheFile() ?: return false
+        if (!file.exists() || file.length() == 0L) return false
+        return (System.currentTimeMillis() - file.lastModified()) < DISK_CACHE_TTL_MS
+    }
+
+    suspend fun loadCachedChannels(allowStale: Boolean = true): List<TvChannel>? =
+        withContext(Dispatchers.IO) {
+            cachedChannels?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
+            val file = cacheFile() ?: return@withContext null
+            if (!file.exists() || file.length() == 0L) return@withContext null
+            if (!allowStale && (System.currentTimeMillis() - file.lastModified()) >= DISK_CACHE_TTL_MS) {
+                return@withContext null
+            }
+            val parsed = runCatching { readDiskCache(file) }.getOrNull()?.takeIf { it.isNotEmpty() }
+            if (parsed != null) {
+                cachedChannels = parsed
+            }
+            parsed
+        }
+
+    private fun writeDiskCache(channels: List<TvChannel>) {
+        val file = cacheFile() ?: return
+        runCatching {
+            val arr = JSONArray()
+            for (ch in channels) {
+                val streamsArr = JSONArray()
+                for (s in ch.streams) {
+                    streamsArr.put(
+                        JSONObject().apply {
+                            put("u", s.url)
+                            put("q", s.quality)
+                            if (!s.referrer.isNullOrBlank()) put("r", s.referrer)
+                            if (!s.userAgent.isNullOrBlank()) put("ua", s.userAgent)
+                            if (s.isGeoBlocked) put("g", true)
+                            if (s.isNot24x7) put("n", true)
+                        }
+                    )
+                }
+                arr.put(
+                    JSONObject().apply {
+                        put("id", ch.id)
+                        put("name", ch.name)
+                        if (!ch.logoUrl.isNullOrBlank()) put("logo", ch.logoUrl)
+                        put("cat", ch.category)
+                        if (ch.country.isNotBlank()) put("co", ch.country)
+                        if (ch.language.isNotBlank()) put("la", ch.language)
+                        put("s", streamsArr)
+                        if (ch.isGeoBlocked) put("g", true)
+                        if (ch.isNot24x7) put("n", true)
+                    }
+                )
+            }
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(arr.toString())
+            if (file.exists()) file.delete()
+            tmp.renameTo(file)
+        }
+    }
+
+    private fun readDiskCache(file: File): List<TvChannel> {
+        val raw = file.readText()
+        if (raw.isBlank()) return emptyList()
+        val arr = JSONArray(raw)
+        val out = ArrayList<TvChannel>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val sArr = obj.optJSONArray("s") ?: continue
+            val streams = ArrayList<TvStreamLink>(sArr.length())
+            for (j in 0 until sArr.length()) {
+                val so = sArr.optJSONObject(j) ?: continue
+                val url = so.optString("u")
+                if (url.isBlank()) continue
+                streams.add(
+                    TvStreamLink(
+                        url = url,
+                        quality = so.optString("q", "SD"),
+                        referrer = so.optString("r").takeIf { it.isNotBlank() },
+                        userAgent = so.optString("ua").takeIf { it.isNotBlank() },
+                        isGeoBlocked = so.optBoolean("g", false),
+                        isNot24x7 = so.optBoolean("n", false),
+                    )
+                )
+            }
+            if (streams.isEmpty()) continue
+            out.add(
+                TvChannel(
+                    id = obj.optString("id"),
+                    name = obj.optString("name", "Live Channel"),
+                    logoUrl = obj.optString("logo").takeIf { it.isNotBlank() },
+                    category = obj.optString("cat", "General"),
+                    country = obj.optString("co", ""),
+                    language = obj.optString("la", ""),
+                    streams = streams,
+                    isGeoBlocked = obj.optBoolean("g", false),
+                    isNot24x7 = obj.optBoolean("n", false),
+                )
+            )
+        }
+        return out
+    }
 
     private suspend fun fetchString(url: String): String? = withContext(Dispatchers.IO) {
         val req = Request.Builder()
@@ -222,6 +343,7 @@ class IptvRepository(
     suspend fun loadChannels(forceRefresh: Boolean = false): List<TvChannel> = withContext(Dispatchers.Default) {
         if (!forceRefresh) {
             cachedChannels?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
+            loadCachedChannels(allowStale = false)?.let { return@withContext it }
         }
 
         val (rawEntries, countriesBody, languagesBody, channelsMetaBody) = coroutineScope {
@@ -321,6 +443,7 @@ class IptvRepository(
         )
 
         cachedChannels = channels
+        withContext(Dispatchers.IO) { writeDiskCache(channels) }
         channels
     }
 
