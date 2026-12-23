@@ -386,34 +386,69 @@ object AdBlocker {
                     return 'DEAD_ERROR';
                 }
 
-                var title = (document.title || '').toLowerCase();
-                var bodyText = (document.body && document.body.innerText ? document.body.innerText : '').trim().toLowerCase();
                 var deadPhrases = [
                     'video not found', 'movie not found', 'media not found', 'content not found',
                     'content not available', 'this video is unavailable', 'video is unavailable',
-                    'media is unavailable', 'no sources found', 'no streams available',
-                    'no stream available', 'error loading player', 'failed to load media',
-                    'file was deleted', 'has been removed', 'bad gateway', 'service unavailable',
+                    'media is unavailable', 'this one won\'t play', 'won\'t play right now',
+                    'every source we have', 'failed to respond', 'all sources failed',
+                    'no working source', 'no working stream', 'no sources found',
+                    'no streams available', 'no stream available', 'error loading player',
+                    'failed to load media', 'failed to load video', 'failed to load stream',
+                    'could not load', 'couldn\'t load', 'unable to play', 'cannot play',
+                    'can\'t play', 'not available right now', 'temporarily unavailable',
+                    'stream not found', 'episode not found', 'source not found',
+                    'source unavailable', 'sources unavailable', 'file was deleted',
+                    'has been removed', 'bad gateway', 'service unavailable',
                     'origin is unreachable', 'error 404', '404 not found', 'page not found',
                     'error 500', 'error 502', 'error 503', 'error 504', '502 bad gateway',
-                    '503 service', '504 gateway'
+                    '503 service', '504 gateway', 'something went wrong'
                 ];
-                var looksLikeErrorPage = bodyText.length < 1400 ||
-                    title.indexOf('404') !== -1 ||
-                    title.indexOf('not found') !== -1 ||
-                    title.indexOf('bad gateway') !== -1 ||
-                    title.indexOf('502') !== -1 ||
-                    title.indexOf('503') !== -1 ||
-                    title.indexOf('504') !== -1;
 
-                if (looksLikeErrorPage) {
-                    for (var k = 0; k < deadPhrases.length; k++) {
-                        if (bodyText.indexOf(deadPhrases[k]) !== -1 || title.indexOf(deadPhrases[k]) !== -1) {
-                            return 'DEAD_ERROR';
-                        }
-                    }
+                function normalizeText(str) {
+                    return (str || '')
+                        .replace(/[\u2018\u2019\u02BC]/g, '\'')
+                        .replace(/\s+/g, ' ')
+                        .trim()
+                        .toLowerCase();
                 }
 
+                function docHasDeadText(doc, docTitle) {
+                    try {
+                        var t = normalizeText(docTitle || doc.title || '');
+                        var b = normalizeText(doc.body && doc.body.innerText ? doc.body.innerText : '');
+                        var looksLikeErrorPage = b.length < 1800 ||
+                            t.indexOf('404') !== -1 ||
+                            t.indexOf('not found') !== -1 ||
+                            t.indexOf('bad gateway') !== -1 ||
+                            t.indexOf('502') !== -1 ||
+                            t.indexOf('503') !== -1 ||
+                            t.indexOf('504') !== -1;
+                        if (!looksLikeErrorPage) return false;
+                        for (var k = 0; k < deadPhrases.length; k++) {
+                            if (b.indexOf(deadPhrases[k]) !== -1 || t.indexOf(deadPhrases[k]) !== -1) {
+                                return true;
+                            }
+                        }
+                        if (b.indexOf('try again') !== -1 && b.indexOf('reload player') !== -1) {
+                            return true;
+                        }
+                        var frames = doc.querySelectorAll('iframe');
+                        for (var fi = 0; fi < frames.length; fi++) {
+                            try {
+                                if (frames[fi].contentDocument && docHasDeadText(frames[fi].contentDocument, '')) {
+                                    return true;
+                                }
+                            } catch (e) {}
+                        }
+                    } catch (e) {}
+                    return false;
+                }
+
+                if (docHasDeadText(document, document.title || '')) {
+                    return 'DEAD_ERROR';
+                }
+
+                var bodyText = normalizeText(document.body && document.body.innerText ? document.body.innerText : '');
                 var hasLargeIframe = false;
                 var allFrames = document.querySelectorAll('iframe');
                 for (var f = 0; f < allFrames.length; f++) {

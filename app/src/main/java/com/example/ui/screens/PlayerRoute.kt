@@ -218,6 +218,7 @@ fun PlayerRoute(
     var loadProgress by remember { mutableIntStateOf(0) }
     var isPageReady by remember { mutableStateOf(false) }
     var isStreamConfirmedWorking by remember { mutableStateOf(false) }
+    var isVideoConfirmedWorking by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(false) }
     var emptyProbeCount by remember { mutableIntStateOf(0) }
     var manualDeadError by remember { mutableStateOf(false) }
@@ -265,6 +266,7 @@ fun PlayerRoute(
         loadProgress = 0
         isPageReady = false
         isStreamConfirmedWorking = false
+        isVideoConfirmedWorking = false
         isPlaying = false
         emptyProbeCount = 0
         manualDeadError = false
@@ -288,8 +290,13 @@ fun PlayerRoute(
         onEpisodeChanged(seasonNum, episodeNum, selectedMode)
     }
 
-    fun advanceAutoSource(reason: String? = null) {
-        if (!isAutoMode || isStreamConfirmedWorking) return
+    fun advanceAutoSource(reason: String? = null, forceWhenNoVideo: Boolean = false) {
+        if (!isAutoMode) return
+        if (forceWhenNoVideo) {
+            if (isVideoConfirmedWorking) return
+        } else if (isStreamConfirmedWorking) {
+            return
+        }
         StreamHealthTracker.recordFailure(activeSource.id)
         val updatedTried = triedSourceIds + activeSource.id
         triedSourceIds = updatedTried
@@ -611,6 +618,7 @@ fun PlayerRoute(
                         },
                         onPlaybackStateChanged = { playing ->
                             isPlaying = playing
+                            isVideoConfirmedWorking = true
                             if (!isStreamConfirmedWorking) {
                                 isStreamConfirmedWorking = true
                                 StreamHealthTracker.recordSuccess(
@@ -623,8 +631,8 @@ fun PlayerRoute(
                             when (state) {
                                 StreamProbeState.PLAYING,
                                 StreamProbeState.PAUSED,
-                                StreamProbeState.READY,
-                                StreamProbeState.IFRAME_READY -> {
+                                StreamProbeState.READY -> {
+                                    isVideoConfirmedWorking = true
                                     if (!isStreamConfirmedWorking) {
                                         isStreamConfirmedWorking = true
                                         manualDeadError = false
@@ -637,9 +645,20 @@ fun PlayerRoute(
                                     if (state == StreamProbeState.PLAYING) isPlaying = true
                                     if (state == StreamProbeState.PAUSED) isPlaying = false
                                 }
+                                StreamProbeState.IFRAME_READY -> {
+                                    if (!isStreamConfirmedWorking) {
+                                        isStreamConfirmedWorking = true
+                                        manualDeadError = false
+                                        showSlowHint = false
+                                        StreamHealthTracker.recordSuccess(
+                                            activeSource.id,
+                                            SystemClock.elapsedRealtime() - attemptStartMs,
+                                        )
+                                    }
+                                }
                                 StreamProbeState.DEAD_ERROR -> {
-                                    if (isAutoMode && !isStreamConfirmedWorking) {
-                                        advanceAutoSource("unavailable")
+                                    if (isAutoMode && !isVideoConfirmedWorking) {
+                                        advanceAutoSource("unavailable", forceWhenNoVideo = true)
                                     } else if (!isAutoMode) {
                                         manualDeadError = true
                                         StreamHealthTracker.recordFailure(activeSource.id)
@@ -669,8 +688,8 @@ fun PlayerRoute(
                             isLandscapeFullscreen = false
                         },
                         onLoadError = {
-                            if (isAutoMode && !isStreamConfirmedWorking) {
-                                advanceAutoSource("unavailable")
+                            if (isAutoMode && !isVideoConfirmedWorking) {
+                                advanceAutoSource("unavailable", forceWhenNoVideo = true)
                             } else {
                                 manualDeadError = true
                                 StreamHealthTracker.recordFailure(activeSource.id)

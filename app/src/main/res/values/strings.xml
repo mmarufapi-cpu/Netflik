@@ -183,4 +183,16 @@
     <string name="upcoming_reminder_set_dated">We\'ll notify you on %1$s.</string>
     <string name="upcoming_reminder_set_tbd">Reminder saved. Release date is TBD.</string>
     <string name="upcoming_reminder_removed">Release reminder removed.</string>
+    <string name="offline_now_playing">Now Playing</string>
+    <string name="offline_movie_full_copy">Movie • Offline Copy</string>
+    <string name="offline_saved_label">Saved Offline</string>
+    <string name="offline_speed_title">Playback Speed</string>
+    <string name="offline_subtitles_title">Subtitles</string>
+    <string name="offline_subtitles_off">Off</string>
+    <string name="offline_downloaded_episodes">Downloaded Episodes</string>
+    <string name="offline_more_downloads">More Downloads</string>
+    <string name="offline_seek_back">Back 10 seconds</string>
+    <string name="offline_seek_forward">Forward 10 seconds</string>
+    <string name="offline_file_missing">Offline file not found.</string>
+    <string name="offline_play_error">Couldn\'t play downloaded video.</string>
 </resources>
