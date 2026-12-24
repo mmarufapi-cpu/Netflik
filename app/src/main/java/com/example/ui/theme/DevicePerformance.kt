@@ -1,7 +1,10 @@
 package com.example.ui.theme
 
 import android.app.ActivityManager
+import android.app.UiModeManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import androidx.compose.runtime.compositionLocalOf
 
 /**
@@ -12,6 +15,9 @@ import androidx.compose.runtime.compositionLocalOf
 object DevicePerformance {
     @Volatile
     private var cachedIsLowEnd: Boolean? = null
+
+    @Volatile
+    private var cachedIsTv: Boolean? = null
 
     private const val LOW_RAM_BYTES_THRESHOLD = 2_500_000_000L // ~2.5 GB total RAM
     private const val LOW_HEAP_CLASS_MB = 192
@@ -32,6 +38,18 @@ object DevicePerformance {
         cachedIsLowEnd = isLowEnd
         return isLowEnd
     }
+
+    fun isTelevisionDevice(context: Context): Boolean {
+        cachedIsTv?.let { return it }
+        val appContext = context.applicationContext
+        val uiModeManager = appContext.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val isTvMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        val hasLeanback = appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        val result = isTvMode || hasLeanback
+        cachedIsTv = result
+        return result
+    }
 }
 
 val LocalIsLowEndDevice = compositionLocalOf { false }
+val LocalIsTelevisionDevice = compositionLocalOf { false }

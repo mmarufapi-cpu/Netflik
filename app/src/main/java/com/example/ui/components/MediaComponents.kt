@@ -1,8 +1,11 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -27,14 +30,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BrokenImage
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -59,10 +67,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,8 +80,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -93,6 +107,14 @@ import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalIsLowEndDevice
 
 const val TMDB_API_SETTINGS_URL = "https://www.themoviedb.org/settings/api"
+
+private fun copyTokenToClipboard(context: Context, token: String) {
+    val clean = token.trim()
+    if (clean.isEmpty()) return
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    cm.setPrimaryClip(ClipData.newPlainText("TMDB Token", clean))
+    Toast.makeText(context, context.getString(R.string.token_copied_toast), Toast.LENGTH_SHORT).show()
+}
 
 fun openTmdbTokenPage(context: Context) {
     runCatching {
@@ -665,14 +687,33 @@ fun MediaSectionRow(
                 flingBehavior = flingBehavior,
                 contentPadding = PaddingValues(horizontal = sidePad),
                 horizontalArrangement = Arrangement.spacedBy(gap),
+                modifier = Modifier.focusGroup(),
             ) {
-                items(items, key = { it.uniqueKey }, contentType = { "poster_card" }) { item ->
-                    MediaPosterCard(
-                        item = item,
-                        onClick = { onItemClick(item) },
-                        showTypeBadge = showTypeBadge,
-                        cardWidth = cardWidth,
-                    )
+                itemsIndexed(
+                    items = items,
+                    key = { _, item -> item.uniqueKey },
+                    contentType = { _, _ -> "poster_card" },
+                ) { index, item ->
+                    Box(
+                        modifier = Modifier.onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown) {
+                                when {
+                                    event.key == Key.DirectionRight && index == items.lastIndex -> true
+                                    event.key == Key.DirectionLeft && index == 0 -> true
+                                    else -> false
+                                }
+                            } else {
+                                false
+                            }
+                        },
+                    ) {
+                        MediaPosterCard(
+                            item = item,
+                            onClick = { onItemClick(item) },
+                            showTypeBadge = showTypeBadge,
+                            cardWidth = cardWidth,
+                        )
+                    }
                 }
             }
         }
@@ -695,47 +736,74 @@ fun TokenMissingState(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .padding(horizontal = 24.dp, vertical = 32.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            shape = RoundedCornerShape(24.dp),
-            modifier = Modifier.fillMaxWidth(),
+        Column(
+            modifier = Modifier
+                .widthIn(max = 380.dp)
+                .fillMaxWidth(),
+            horizontalAlignment = Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                NetflikLockup(heightDp = 38)
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = stringResource(R.string.token_missing_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    text = stringResource(R.string.token_missing_message),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
+            Text(
+                text = stringResource(R.string.token_missing_title),
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Text(
+                text = stringResource(R.string.token_missing_message),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
-                if (onSaveToken != null) {
-                    OutlinedTextField(
-                        value = tokenInput,
-                        onValueChange = { tokenInput = it },
-                        label = { Text(stringResource(R.string.token_input_label)) },
-                        placeholder = { Text(stringResource(R.string.token_input_placeholder)) },
-                        singleLine = true,
-                        visualTransformation = if (showToken) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        trailingIcon = {
+            Spacer(modifier = Modifier.height(2.dp))
+
+            if (onSaveToken != null) {
+                OutlinedTextField(
+                    value = tokenInput,
+                    onValueChange = { tokenInput = it },
+                    label = { Text(stringResource(R.string.token_input_label)) },
+                    placeholder = { Text(stringResource(R.string.token_input_placeholder)) },
+                    singleLine = true,
+                    visualTransformation = if (showToken) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        var copied by remember { mutableStateOf(false) }
+                        LaunchedEffect(copied) {
+                            if (copied) {
+                                delay(1500)
+                                copied = false
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (tokenInput.isNotBlank()) {
+                                IconButton(
+                                    onClick = {
+                                        copyTokenToClipboard(context, tokenInput)
+                                        copied = true
+                                    },
+                                    modifier = Modifier.testTag("inline_copy_token_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = if (copied) {
+                                            Icons.Rounded.Check
+                                        } else {
+                                            Icons.Rounded.ContentCopy
+                                        },
+                                        contentDescription = stringResource(R.string.token_copy_cd),
+                                        tint = if (copied) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
                             IconButton(
                                 onClick = { showToken = !showToken },
                                 modifier = Modifier.testTag("toggle_token_visibility_button"),
@@ -747,112 +815,86 @@ fun TokenMissingState(
                                         Icons.Rounded.Visibility
                                     },
                                     contentDescription = stringResource(R.string.token_toggle_visibility_cd),
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
-                        },
-                        isError = !tokenError.isNullOrBlank(),
-                        supportingText = if (!tokenError.isNullOrBlank()) {
-                            { Text(tokenError) }
-                        } else {
-                            null
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("inline_token_input"),
-                    )
-
-                    Button(
-                        onClick = { onSaveToken(tokenInput) },
-                        enabled = !isSaving && tokenInput.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        shape = RoundedCornerShape(25.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("inline_save_token_button"),
-                    ) {
-                        if (isSaving) {
-                            CircularProgressIndicator(
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Key,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.token_save_action),
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                } else {
-                    Button(
-                        onClick = onOpenTokenDialog,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        shape = RoundedCornerShape(25.dp),
-                        modifier = Modifier.testTag("open_token_dialog_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Key,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.token_save_action))
-                    }
-                }
+                    },
+                    isError = !tokenError.isNullOrBlank(),
+                    supportingText = if (!tokenError.isNullOrBlank()) {
+                        { Text(tokenError) }
+                    } else {
+                        null
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.onBackground,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("inline_token_input"),
+                )
 
-                OutlinedButton(
-                    onClick = { openTmdbTokenPage(context) },
-                    shape = RoundedCornerShape(25.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                Button(
+                    onClick = { onSaveToken(tokenInput) },
+                    enabled = !isSaving && tokenInput.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
-                        .testTag("get_free_token_button"),
+                        .testTag("inline_save_token_button"),
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.token_save_action),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            } else {
+                Button(
+                    onClick = onOpenTokenDialog,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("open_token_dialog_button"),
+                ) {
                     Text(
-                        text = stringResource(R.string.token_get_action),
-                        color = MaterialTheme.colorScheme.primary,
+                        text = stringResource(R.string.token_save_action),
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
+            }
 
-                TextButton(
-                    onClick = onRetry,
-                    modifier = Modifier.testTag("retry_token_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_retry))
-                }
+            TextButton(
+                onClick = { openTmdbTokenPage(context) },
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .testTag("get_free_token_button"),
+            ) {
+                Text(
+                    text = stringResource(R.string.token_get_action),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textDecoration = TextDecoration.Underline,
+                )
             }
         }
     }
@@ -882,20 +924,10 @@ fun TmdbTokenDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Key,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    text = stringResource(R.string.token_settings_title),
-                    style = MaterialTheme.typography.titleLarge,
-                )
-            }
+            Text(
+                text = stringResource(R.string.token_settings_title),
+                style = MaterialTheme.typography.titleLarge,
+            )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -904,25 +936,15 @@ fun TmdbTokenDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelMedium,
                     color = if (currentCustomToken.isNotBlank() || hasDefaultToken) {
-                        MaterialTheme.colorScheme.tertiaryContainer
+                        MaterialTheme.colorScheme.onSurface
                     } else {
-                        MaterialTheme.colorScheme.primaryContainer
+                        MaterialTheme.colorScheme.primary
                     },
-                ) {
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (currentCustomToken.isNotBlank() || hasDefaultToken) {
-                            MaterialTheme.colorScheme.tertiary
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    )
-                }
+                )
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it },
@@ -935,18 +957,53 @@ fun TmdbTokenDialog(
                         PasswordVisualTransformation()
                     },
                     trailingIcon = {
-                        IconButton(
-                            onClick = { showToken = !showToken },
-                            modifier = Modifier.testTag("dialog_toggle_token_visibility"),
-                        ) {
-                            Icon(
-                                imageVector = if (showToken) {
-                                    Icons.Rounded.VisibilityOff
-                                } else {
-                                    Icons.Rounded.Visibility
-                                },
-                                contentDescription = stringResource(R.string.token_toggle_visibility_cd),
-                            )
+                        var copied by remember { mutableStateOf(false) }
+                        LaunchedEffect(copied) {
+                            if (copied) {
+                                delay(1500)
+                                copied = false
+                            }
+                        }
+                        val tokenToCopy = input.ifBlank { currentCustomToken }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (tokenToCopy.isNotBlank()) {
+                                IconButton(
+                                    onClick = {
+                                        copyTokenToClipboard(context, tokenToCopy)
+                                        copied = true
+                                    },
+                                    modifier = Modifier.testTag("dialog_copy_token_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = if (copied) {
+                                            Icons.Rounded.Check
+                                        } else {
+                                            Icons.Rounded.ContentCopy
+                                        },
+                                        contentDescription = stringResource(R.string.token_copy_cd),
+                                        tint = if (copied) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { showToken = !showToken },
+                                modifier = Modifier.testTag("dialog_toggle_token_visibility"),
+                            ) {
+                                Icon(
+                                    imageVector = if (showToken) {
+                                        Icons.Rounded.VisibilityOff
+                                    } else {
+                                        Icons.Rounded.Visibility
+                                    },
+                                    contentDescription = stringResource(R.string.token_toggle_visibility_cd),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     },
                     isError = !errorMessage.isNullOrBlank(),
@@ -955,44 +1012,45 @@ fun TmdbTokenDialog(
                     } else {
                         null
                     },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.onBackground,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("dialog_token_input"),
                 )
-                OutlinedButton(
-                    onClick = { openTmdbTokenPage(context) },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("dialog_get_free_token_button"),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.token_get_action),
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-
-                if (currentCustomToken.isNotBlank()) {
                     TextButton(
-                        onClick = onClear,
-                        enabled = !isSaving,
-                        modifier = Modifier.testTag("dialog_clear_token_button"),
+                        onClick = { openTmdbTokenPage(context) },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("dialog_get_free_token_button"),
                     ) {
                         Text(
-                            text = stringResource(R.string.token_clear_action),
-                            color = MaterialTheme.colorScheme.error,
+                            text = stringResource(R.string.token_get_action),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textDecoration = TextDecoration.Underline,
                         )
+                    }
+                    if (currentCustomToken.isNotBlank()) {
+                        TextButton(
+                            onClick = onClear,
+                            enabled = !isSaving,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("dialog_clear_token_button"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.token_clear_action),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
                 }
             }
@@ -1005,7 +1063,7 @@ fun TmdbTokenDialog(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                 ),
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.testTag("dialog_save_token_button"),
             ) {
                 if (isSaving) {
@@ -1016,7 +1074,7 @@ fun TmdbTokenDialog(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                 }
-                Text(stringResource(R.string.token_save_action), fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.token_save_action), fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {

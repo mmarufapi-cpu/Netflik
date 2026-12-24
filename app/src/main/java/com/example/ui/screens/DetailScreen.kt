@@ -1111,68 +1111,66 @@ fun DetailScreen(
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 22.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(bottom = 20.dp),
             ) {
                 Text(
                     text = stringResource(R.string.download_quality_title),
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "${stringResource(R.string.download_quality_subtitle)} (${qualityStream.sourceLabel})",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                qualityStream.qualities.forEach { option ->
-                    Surface(
-                        onClick = {
-                            pendingQualityStream = null
-                            startServiceDownload(
-                                resolved = qualityStream,
-                                targetItem = qualityTarget.first,
-                                season = qualityTarget.second,
-                                episode = qualityTarget.third,
-                                chosenVariant = option,
-                            )
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
+                Spacer(modifier = Modifier.height(12.dp))
+                qualityStream.qualities.forEachIndexed { idx, option ->
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("quality_option_${option.label}"),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column {
-                                Text(
-                                    text = option.label,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                            .clickable {
+                                pendingQualityStream = null
+                                startServiceDownload(
+                                    resolved = qualityStream,
+                                    targetItem = qualityTarget.first,
+                                    season = qualityTarget.second,
+                                    episode = qualityTarget.third,
+                                    chosenVariant = option,
                                 )
-                                if (option.detail.isNotBlank()) {
-                                    Text(
-                                        text = option.detail,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
                             }
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
+                            .padding(vertical = 14.dp)
+                            .testTag("quality_option_${option.label}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onBackground,
                             )
+                            if (option.detail.isNotBlank()) {
+                                Text(
+                                    text = option.detail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    if (idx < qualityStream.qualities.lastIndex) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                            thickness = 0.5.dp,
+                        )
                     }
                 }
             }
@@ -1189,11 +1187,7 @@ private fun DetailDownloadIconButton(
     onPlayOfflineClick: (DownloadEntry) -> Unit,
 ) {
     val status = matchingDownload?.status
-    val containerColor = when {
-        status == DownloadStatus.COMPLETED -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-        status == DownloadStatus.ERROR -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
-        else -> MaterialTheme.colorScheme.surfaceContainerHigh
-    }
+    val containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
     val clickAction: () -> Unit = when {
         isResolving -> ({})
         status == DownloadStatus.DOWNLOADING && matchingDownload != null -> ({ onCancelClick(matchingDownload.id) })
@@ -1573,11 +1567,11 @@ private fun EpisodeRowItem(
                 val epMeta = when {
                     downloadEntry?.status == DownloadStatus.DOWNLOADING ->
                         listOfNotNull(
-                            "Downloading ${downloadEntry.progress}%",
+                            "${downloadEntry.progress}%",
                             downloadEntry.eta.takeIf { it.isNotBlank() },
-                        ).joinToString(" • ")
+                        ).joinToString(" · ")
                     downloadEntry?.status == DownloadStatus.COMPLETED ->
-                        "Downloaded • ${downloadEntry.size}"
+                        listOfNotNull("Offline", downloadEntry.size.takeIf { it.isNotBlank() }).joinToString(" · ")
                     episode.runtime != null -> "${episode.runtime}m"
                     else -> null
                 }

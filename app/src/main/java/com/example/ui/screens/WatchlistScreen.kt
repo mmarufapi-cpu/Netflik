@@ -72,6 +72,7 @@ import com.example.player.StreamSources
 import com.example.ui.components.DelayedNetflikPlaceholder
 import com.example.ui.components.MediaGridCard
 import com.example.ui.components.NetflikImagePlaceholder
+import com.example.ui.theme.LocalIsLowEndDevice
 
 @Composable
 fun WatchlistScreen(
@@ -214,18 +215,24 @@ fun WatchlistScreen(
                         ) {
                         LazyColumn(
                             contentPadding = PaddingValues(bottom = 120.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier
                                 .fillMaxSize()
                                 .widthIn(max = 760.dp),
                         ) {
-                            items(downloads, key = { "dl_${it.id}" }) { entry ->
+                            items(downloads.size, key = { idx -> "dl_${downloads[idx].id}" }) { idx ->
+                                val entry = downloads[idx]
                                 DownloadRowCard(
                                     entry = entry,
                                     onPlayOffline = { onPlayOffline(entry) },
                                     onCancel = { onCancelDownload(entry.id) },
                                     onDelete = { onDeleteDownload(entry.id) },
                                 )
+                                if (idx < downloads.lastIndex) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                        thickness = 0.5.dp,
+                                    )
+                                }
                             }
                         }
                         }
@@ -261,6 +268,7 @@ private fun DownloadRowCard(
     onDelete: () -> Unit,
 ) {
     val context = LocalContext.current
+    val isLowEnd = LocalIsLowEndDevice.current
     val posterUrl = remember(entry.posterPath) {
         val raw = entry.posterPath
         when {
@@ -270,180 +278,146 @@ private fun DownloadRowCard(
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = entry.status == DownloadStatus.COMPLETED, onClick = onPlayOffline)
+            .padding(vertical = 12.dp)
             .testTag("download_item_${entry.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .width(56.dp)
+                .height(82.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .width(64.dp)
-                    .height(92.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                contentAlignment = Alignment.Center,
-            ) {
-                var posterLoading by remember(posterUrl) { mutableStateOf(!posterUrl.isNullOrBlank()) }
-                var posterFailed by remember(posterUrl) { mutableStateOf(posterUrl.isNullOrBlank()) }
-                if (!posterUrl.isNullOrBlank() && !posterFailed) {
-                    if (posterLoading) {
-                        DelayedNetflikPlaceholder(
-                            modifier = Modifier.fillMaxSize(),
-                            logoFraction = 0.36f,
-                        )
-                    }
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(posterUrl)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = entry.name,
-                        contentScale = ContentScale.Crop,
-                        onLoading = { posterLoading = true },
-                        onSuccess = { posterLoading = false },
-                        onError = {
-                            posterLoading = false
-                            posterFailed = true
-                        },
+            var posterLoading by remember(posterUrl) { mutableStateOf(!posterUrl.isNullOrBlank()) }
+            var posterFailed by remember(posterUrl) { mutableStateOf(posterUrl.isNullOrBlank()) }
+            if (!posterUrl.isNullOrBlank() && !posterFailed) {
+                if (posterLoading) {
+                    DelayedNetflikPlaceholder(
                         modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    NetflikImagePlaceholder(
-                        modifier = Modifier.fillMaxSize(),
-                        animated = false,
-                        logoFraction = 0.36f,
+                        logoFraction = 0.34f,
                     )
                 }
-                if (entry.status == DownloadStatus.COMPLETED) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = Color.Black.copy(alpha = 0.65f),
-                        modifier = Modifier.size(30.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "Play offline",
-                            tint = Color.White,
-                            modifier = Modifier.padding(6.dp),
-                        )
-                    }
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Text(
-                    text = entry.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(posterUrl)
+                        .crossfade(!isLowEnd)
+                        .build(),
+                    contentDescription = entry.name,
+                    contentScale = ContentScale.Crop,
+                    onLoading = { posterLoading = true },
+                    onSuccess = { posterLoading = false },
+                    onError = {
+                        posterLoading = false
+                        posterFailed = true
+                    },
+                    modifier = Modifier.fillMaxSize(),
                 )
+            } else {
+                NetflikImagePlaceholder(
+                    modifier = Modifier.fillMaxSize(),
+                    animated = false,
+                    logoFraction = 0.34f,
+                )
+            }
+        }
 
-                when (entry.status) {
-                    DownloadStatus.DOWNLOADING -> {
-                        val meta = listOfNotNull(
-                            "${entry.progress}%",
-                            entry.speed.takeIf { it.isNotBlank() },
-                            entry.eta.takeIf { it.isNotBlank() },
-                            entry.size.takeIf { it.isNotBlank() && entry.eta.isBlank() },
-                        ).joinToString(" • ")
-                        Text(
-                            text = meta,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        LinearProgressIndicator(
-                            progress = { (entry.progress / 100f).coerceIn(0f, 1f) },
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(2.dp)),
-                        )
-                    }
-                    DownloadStatus.COMPLETED -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DownloadDone,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = listOfNotNull(
-                                    "Offline ready",
-                                    entry.size.takeIf { it.isNotBlank() },
-                                ).joinToString(" • "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = entry.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            when (entry.status) {
+                DownloadStatus.DOWNLOADING -> {
+                    val meta = listOfNotNull(
+                        "${entry.progress}%",
+                        entry.speed.takeIf { it.isNotBlank() },
+                        entry.eta.takeIf { it.isNotBlank() },
+                        entry.size.takeIf { it.isNotBlank() && entry.eta.isBlank() },
+                    ).joinToString(" · ")
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    LinearProgressIndicator(
+                        progress = { (entry.progress / 100f).coerceIn(0f, 1f) },
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(1.dp)),
+                    )
+                }
+                DownloadStatus.COMPLETED -> {
+                    val meta = buildList {
+                        if (entry.season != null && entry.episode != null) {
+                            add("S${entry.season} E${entry.episode}")
                         }
-                    }
-                    DownloadStatus.ERROR -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = entry.lastMessage.ifBlank { "Download failed" },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                        add("Offline")
+                        entry.size.takeIf { it.isNotBlank() }?.let { add(it) }
+                    }.joinToString(" · ")
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                DownloadStatus.ERROR -> {
+                    Text(
+                        text = entry.lastMessage.ifBlank { "Download failed" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
+        }
 
-            if (entry.status == DownloadStatus.DOWNLOADING) {
-                IconButton(
-                    onClick = onCancel,
-                    modifier = Modifier.testTag("download_cancel_${entry.id}"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.action_cancel_download),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.testTag("download_delete_${entry.id}"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = stringResource(R.string.action_delete_download),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+        if (entry.status == DownloadStatus.DOWNLOADING) {
+            IconButton(
+                onClick = onCancel,
+                modifier = Modifier.testTag("download_cancel_${entry.id}"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.action_cancel_download),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        } else {
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.testTag("download_delete_${entry.id}"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = stringResource(R.string.action_delete_download),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }

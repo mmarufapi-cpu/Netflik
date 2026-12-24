@@ -32,16 +32,36 @@ object IptvPlaylists {
     const val API_COUNTRIES = "${API_BASE}countries.json"
     const val API_LANGUAGES = "${API_BASE}languages.json"
 
-    // Fallback category playlists if the full index fails to download
+    // Fallback category playlists (all non-NSFW iptv-org categories) if the full index fails or is incomplete
     val fallbackCategoryPlaylists = listOf(
+        IptvPlaylist("general", "General", "https://iptv-org.github.io/iptv/categories/general.m3u"),
         IptvPlaylist("news", "News", "https://iptv-org.github.io/iptv/categories/news.m3u"),
         IptvPlaylist("sports", "Sports", "https://iptv-org.github.io/iptv/categories/sports.m3u"),
         IptvPlaylist("movies", "Movies", "https://iptv-org.github.io/iptv/categories/movies.m3u"),
+        IptvPlaylist("series", "Series", "https://iptv-org.github.io/iptv/categories/series.m3u"),
         IptvPlaylist("entertainment", "Entertainment", "https://iptv-org.github.io/iptv/categories/entertainment.m3u"),
         IptvPlaylist("kids", "Kids", "https://iptv-org.github.io/iptv/categories/kids.m3u"),
+        IptvPlaylist("animation", "Animation", "https://iptv-org.github.io/iptv/categories/animation.m3u"),
         IptvPlaylist("music", "Music", "https://iptv-org.github.io/iptv/categories/music.m3u"),
         IptvPlaylist("documentary", "Documentary", "https://iptv-org.github.io/iptv/categories/documentary.m3u"),
         IptvPlaylist("comedy", "Comedy", "https://iptv-org.github.io/iptv/categories/comedy.m3u"),
+        IptvPlaylist("classic", "Classic", "https://iptv-org.github.io/iptv/categories/classic.m3u"),
+        IptvPlaylist("education", "Education", "https://iptv-org.github.io/iptv/categories/education.m3u"),
+        IptvPlaylist("science", "Science", "https://iptv-org.github.io/iptv/categories/science.m3u"),
+        IptvPlaylist("culture", "Culture", "https://iptv-org.github.io/iptv/categories/culture.m3u"),
+        IptvPlaylist("lifestyle", "Lifestyle", "https://iptv-org.github.io/iptv/categories/lifestyle.m3u"),
+        IptvPlaylist("cooking", "Cooking", "https://iptv-org.github.io/iptv/categories/cooking.m3u"),
+        IptvPlaylist("travel", "Travel", "https://iptv-org.github.io/iptv/categories/travel.m3u"),
+        IptvPlaylist("outdoor", "Outdoor", "https://iptv-org.github.io/iptv/categories/outdoor.m3u"),
+        IptvPlaylist("auto", "Auto", "https://iptv-org.github.io/iptv/categories/auto.m3u"),
+        IptvPlaylist("business", "Business", "https://iptv-org.github.io/iptv/categories/business.m3u"),
+        IptvPlaylist("family", "Family", "https://iptv-org.github.io/iptv/categories/family.m3u"),
+        IptvPlaylist("public", "Public", "https://iptv-org.github.io/iptv/categories/public.m3u"),
+        IptvPlaylist("legislative", "Legislative", "https://iptv-org.github.io/iptv/categories/legislative.m3u"),
+        IptvPlaylist("religious", "Religious", "https://iptv-org.github.io/iptv/categories/religious.m3u"),
+        IptvPlaylist("relax", "Relax", "https://iptv-org.github.io/iptv/categories/relax.m3u"),
+        IptvPlaylist("shop", "Shop", "https://iptv-org.github.io/iptv/categories/shop.m3u"),
+        IptvPlaylist("weather", "Weather", "https://iptv-org.github.io/iptv/categories/weather.m3u"),
     )
 }
 
@@ -157,7 +177,8 @@ object M3uParser {
                         detectedQuality
                     }
                     val groupKey = baseId.ifBlank {
-                        currentName.lowercase().replace(Regex("[^a-z0-9]"), "")
+                        // Preserve Unicode letters/digits so non-Latin channels (Bengali, Hindi, Arabic, CJK, etc.) never collide
+                        currentName.lowercase().replace(Regex("""[^\p{L}\p{N}]"""), "")
                     }.ifBlank { line }
 
                     entries.add(
@@ -354,7 +375,17 @@ class IptvRepository(
 
             var parsed = m3uDeferred.await()?.let { M3uParser.parseRaw(it) }.orEmpty()
 
-            // Fallback to category playlists if index.m3u failed
+            // Secondary index fallback if index.m3u fails or returns suspiciously few entries
+            if (parsed.size < 500) {
+                val byCatParsed = fetchString(IptvPlaylists.BY_CATEGORY_URL)
+                    ?.let { M3uParser.parseRaw(it) }
+                    .orEmpty()
+                if (byCatParsed.size > parsed.size) {
+                    parsed = byCatParsed
+                }
+            }
+
+            // Fallback to all non-NSFW category playlists if both main indices failed
             if (parsed.isEmpty()) {
                 val fallbackJobs = IptvPlaylists.fallbackCategoryPlaylists.map { pl ->
                     async(Dispatchers.IO) {
@@ -442,9 +473,38 @@ class IptvRepository(
                 .thenBy { it.name.lowercase() }
         )
 
-        cachedChannels = channels
-        withContext(Dispatchers.IO) { writeDiskCache(channels) }
-        channels
+        // Guard against a partial/glitched upstream fetch suddenly wiping out a healthy cached channel list
+        val existingCache = cachedChannels ?: withContext(Dispatchers.IO) {
+            cacheFile()?.takeIf { it.exists() && it.length() > 0L }
+                ?.let { runCatching { readDiskCache(it) }.getOrNull() }
+        }
+        val finalChannels = if (
+            !existingCache.isNullOrEmpty() &&
+            existingCache.size >= 1000 &&
+            channels.size < (existingCache.size * 0.6).toInt()
+        ) {
+            val freshById = channels.associateBy { it.id }
+            val merged = LinkedHashMap<String, TvChannel>(existingCache.size + channels.size)
+            for (ch in channels) merged[ch.id] = ch
+            for (old in existingCache) {
+                if (!freshById.containsKey(old.id)) {
+                    merged[old.id] = old
+                }
+            }
+            merged.values.toList().sortedWith(
+                compareBy<TvChannel> { it.isGeoBlocked }
+                    .thenByDescending { !it.logoUrl.isNullOrBlank() }
+                    .thenByDescending { it.hasBackupLinks }
+                    .thenByDescending { it.hasHd }
+                    .thenBy { it.name.lowercase() }
+            )
+        } else {
+            channels
+        }
+
+        cachedChannels = finalChannels
+        withContext(Dispatchers.IO) { writeDiskCache(finalChannels) }
+        finalChannels
     }
 
     private fun parseNameMap(jsonText: String?, codeKey: String, nameKey: String): Map<String, String> {

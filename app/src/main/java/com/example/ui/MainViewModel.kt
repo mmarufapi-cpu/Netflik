@@ -4,12 +4,15 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ApiResult
+import com.example.data.BucketedSearchRanker
 import com.example.data.CastMember
 import com.example.data.EpisodeItem
+import com.example.data.HomeFeedData
 import com.example.data.HomeTab
 import com.example.data.HomeTabFeedData
 import com.example.data.MediaItem
 import com.example.data.PreferencesRepository
+import com.example.data.RecommendationEngine
 import com.example.data.SearchIntent
 import com.example.data.SeasonSummary
 import com.example.data.TmdbRepository
@@ -27,6 +30,7 @@ import com.example.ui.screens.PlayerLaunchArgs
 import com.example.ui.screens.SearchUiState
 import com.example.ui.screens.netflikMoods
 import kotlin.random.Random
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -38,6 +42,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class MainTab {
     HOME,
@@ -210,6 +215,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val tabDiscoverCache = mutableMapOf<HomeTab, MutableList<MediaItem>>()
     private val tabDiscoverPage = mutableMapOf<HomeTab, Int>()
     private val tabDiscoverHasMore = mutableMapOf<HomeTab, Boolean>()
+    private var cachedProfileSignature: Int = Int.MIN_VALUE
+    private var cachedUserProfile: RecommendationEngine.UserProfileSignals? = null
 
     private var homeJob: Job? = null
     private var refreshJob: Job? = null
@@ -364,6 +371,68 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private suspend fun getOrBuildUserProfile(): RecommendationEngine.UserProfileSignals {
+        val history = watchHistory.value
+        val saved = watchlist.value
+        val dls = downloads.value
+        val searches = recentSearches.value
+        val sig = RecommendationEngine.buildProfileSignature(history, saved, dls, searches)
+        cachedUserProfile?.let { existing ->
+            if (cachedProfileSignature == sig) return existing
+        }
+        val built = withContext(Dispatchers.Default) {
+            RecommendationEngine.buildUserProfile(history, saved, dls, searches)
+        }
+        cachedProfileSignature = sig
+        cachedUserProfile = built
+        return built
+    }
+
+    private suspend fun personalizeHomeFeed(feed: HomeFeedData): HomeFeedData {
+        val profile = getOrBuildUserProfile()
+        return withContext(Dispatchers.Default) {
+            feed.copy(
+                recommended = RecommendationEngine.rankAndDiversify(
+                    candidates = feed.recommended,
+                    profile = profile,
+                    demoteWatched = true,
+                ),
+                popularMovies = RecommendationEngine.rankAndDiversify(
+                    candidates = feed.popularMovies,
+                    profile = profile,
+                    demoteWatched = false,
+                ),
+                popularTv = RecommendationEngine.rankAndDiversify(
+                    candidates = feed.popularTv,
+                    profile = profile,
+                    demoteWatched = false,
+                ),
+                kidsItems = RecommendationEngine.rankAndDiversify(
+                    candidates = feed.kidsItems,
+                    profile = profile,
+                    demoteWatched = false,
+                ),
+            )
+        }
+    }
+
+    private suspend fun personalizeTabFeed(feed: HomeTabFeedData): HomeTabFeedData {
+        val profile = getOrBuildUserProfile()
+        return withContext(Dispatchers.Default) {
+            feed.copy(
+                sections = feed.sections.map { section ->
+                    section.copy(
+                        items = RecommendationEngine.rankAndDiversify(
+                            candidates = section.items,
+                            profile = profile,
+                            demoteWatched = false,
+                        ),
+                    )
+                },
+            )
+        }
+    }
+
     fun loadHome() {
         homeJob?.cancel()
         homeJob = viewModelScope.launch {
@@ -372,9 +441,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val res = tmdbRepository.loadHomeFeed(seed, refreshSeed = homeRefreshSeed)
             _homeState.value = when (res) {
                 is ApiResult.Success -> {
+                    val ranked = personalizeHomeFeed(res.data)
                     loadTrendingSearchItems(forceRefresh = false)
                     loadMoodBackdropsIfNeeded(forceRefresh = false)
-                    HomeUiState.Success(res.data)
+                    HomeUiState.Success(ranked)
                 }
                 ApiResult.MissingToken -> HomeUiState.MissingToken
                 is ApiResult.Error -> HomeUiState.Error(res.message)
@@ -408,9 +478,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             when (val res = homeDeferred.await()) {
                 is ApiResult.Success -> {
+                    val ranked = personalizeHomeFeed(res.data)
                     loadTrendingSearchItems(forceRefresh = true)
                     loadMoodBackdropsIfNeeded(forceRefresh = true)
-                    _homeState.value = HomeUiState.Success(res.data)
+                    _homeState.value = HomeUiState.Success(ranked)
                 }
                 ApiResult.MissingToken -> _homeState.value = HomeUiState.MissingToken
                 is ApiResult.Error -> {
@@ -423,9 +494,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (tabDeferred != null) {
                 when (val tabRes = tabDeferred.await()) {
                     is ApiResult.Success -> {
-                        tabFeedCache[currentTab] = tabRes.data
+                        val rankedTab = personalizeTabFeed(tabRes.data)
+                        tabFeedCache[currentTab] = rankedTab
                         if (_activeHomeTab.value == currentTab) {
-                            _activeTabFeed.value = tabRes.data
+                            _activeTabFeed.value = rankedTab
                             _homeTabError.value = null
                         }
                     }
@@ -549,7 +621,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 is ApiResult.Success -> {
                     val bucket = tabDiscoverCache.getOrPut(tab) { mutableListOf() }
                     val existingKeys = bucket.mapTo(HashSet(bucket.size)) { it.uniqueKey }
-                    val fresh = res.data.items.filter { existingKeys.add(it.uniqueKey) }
+                    val rawFresh = res.data.items.filter { existingKeys.add(it.uniqueKey) }
+                    val profile = getOrBuildUserProfile()
+                    val fresh = withContext(Dispatchers.Default) {
+                        RecommendationEngine.rankAndDiversify(
+                            candidates = rawFresh,
+                            profile = profile,
+                            demoteWatched = false,
+                        )
+                    }
                     bucket.addAll(fresh)
                     tabDiscoverPage[tab] = res.data.page
                     tabDiscoverHasMore[tab] = res.data.hasMorePages && fresh.isNotEmpty()
@@ -592,9 +672,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val seed = runCatching { prefsRepository.watchHistory.first().firstOrNull()?.item }.getOrNull()
             when (val res = tmdbRepository.loadHomeTabFeed(tab, refreshSeed = homeRefreshSeed, recentSeed = seed)) {
                 is ApiResult.Success -> {
-                    tabFeedCache[tab] = res.data
+                    val rankedTab = personalizeTabFeed(res.data)
+                    tabFeedCache[tab] = rankedTab
                     if (_activeHomeTab.value == tab) {
-                        _activeTabFeed.value = res.data
+                        _activeTabFeed.value = rankedTab
                         _homeTabError.value = null
                     }
                 }
@@ -689,8 +770,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             is ApiResult.Success -> {
                 val data = result.data
                 searchPaginationContext = data.paginationContext
+                val rankedItems = if (!data.usedSmartDiscovery && !data.isEmptyWithSuggestions && data.items.size > 1) {
+                    withContext(Dispatchers.Default) {
+                        BucketedSearchRanker.rankMediaItems(data.items, query)
+                    }
+                } else {
+                    data.items
+                }
                 _searchState.value = SearchUiState.Success(
-                    results = data.items,
+                    results = rankedItems,
                     usedFuzzyFallback = data.usedFuzzyFallback,
                     usedSmartDiscovery = data.usedSmartDiscovery,
                     smartLabel = data.smartLabel,
@@ -775,8 +863,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            val items = (genreRes as ApiResult.Success).data
+            val rawItems = (genreRes as ApiResult.Success).data
                 .distinctBy { it.uniqueKey }
+            val profile = getOrBuildUserProfile()
+            val items = withContext(Dispatchers.Default) {
+                RecommendationEngine.rankAndDiversify(
+                    candidates = rawItems,
+                    profile = profile,
+                    demoteWatched = false,
+                )
+            }
 
             val moodIntent = SearchIntent(
                 rawQuery = name,

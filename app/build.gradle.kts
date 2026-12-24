@@ -16,8 +16,8 @@ android {
     applicationId = "com.netflik.app"
     minSdk = 24
     targetSdk = 37
-    versionCode = 15
-    versionName = "2.4"
+    versionCode = 17
+    versionName = "2.6"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -112,7 +112,6 @@ dependencies {
   implementation(libs.androidx.media3.exoplayer.rtsp)
   implementation(libs.androidx.media3.ui)
   implementation(libs.converter.moshi)
-  implementation(libs.firebase.analytics)
   implementation(libs.firebase.ai)
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)

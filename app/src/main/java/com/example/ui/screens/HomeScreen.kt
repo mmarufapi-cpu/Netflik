@@ -16,6 +16,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -82,6 +84,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -123,6 +130,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.components.scrollRevealItem
 import com.example.ui.components.shimmerEffect
 import com.example.ui.theme.LocalIsLowEndDevice
+import com.example.ui.theme.LocalIsTelevisionDevice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -161,6 +169,7 @@ fun HomeScreen(
     onSaveToken: (String) -> Unit,
     isSavingToken: Boolean = false,
     tokenError: String? = null,
+    showWideTopBar: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     AnimatedContent(
@@ -214,9 +223,10 @@ fun HomeScreen(
                 val scope = rememberCoroutineScope()
                 val density = LocalDensity.current
 
-                val triggerPx = with(density) { 86.dp.toPx() }
+                val isTv = LocalIsTelevisionDevice.current
+                val triggerPx = with(density) { 116.dp.toPx() }
                 val restingPx = with(density) { 64.dp.toPx() }
-                val maxPullPx = with(density) { 165.dp.toPx() }
+                val maxPullPx = with(density) { 176.dp.toPx() }
                 val pullOffset = remember { Animatable(0f) }
 
                 // Smoothly hold indicator open while refreshing, then snap back with rubber-band spring
@@ -241,12 +251,13 @@ fun HomeScreen(
                     }
                 }
 
-                val rubberBandConnection = remember(isRefreshing, triggerPx, maxPullPx) {
+                val rubberBandConnection = remember(isRefreshing, triggerPx, maxPullPx, isTv) {
                     object : NestedScrollConnection {
                         private fun isAtTop(): Boolean =
                             listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
 
                         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                            if (isTv) return Offset.Zero
                             // Collapse active rubber-band stretch before scrolling the list down
                             if (available.y < 0f && pullOffset.value > 0f && source == NestedScrollSource.UserInput) {
                                 val consumed = available.y.coerceAtLeast(-pullOffset.value)
@@ -262,9 +273,9 @@ fun HomeScreen(
                             available: Offset,
                             source: NestedScrollSource,
                         ): Offset {
-                            if (source == NestedScrollSource.UserInput && available.y > 0f && isAtTop() && !isRefreshing) {
+                            if (!isTv && source == NestedScrollSource.UserInput && available.y > 0f && isAtTop() && !isRefreshing) {
                                 val current = pullOffset.value
-                                val resistance = (1f - (current / maxPullPx)).coerceIn(0.16f, 0.62f)
+                                val resistance = (1f - (current / maxPullPx)).coerceIn(0.14f, 0.56f)
                                 val next = (current + available.y * resistance).coerceIn(0f, maxPullPx)
                                 scope.launch { pullOffset.snapTo(next) }
                                 return Offset(0f, available.y)
@@ -403,6 +414,7 @@ fun HomeScreen(
                                 onOpenTvMode = onOpenTvMode,
                                 onOpenTokenDialog = onOpenTokenDialog,
                                 autoRotateEnabled = isLifecycleResumed && isHeroOnScreen,
+                                showWideTopBar = showWideTopBar,
                             )
                         }
 
@@ -434,19 +446,34 @@ fun HomeScreen(
                                             flingBehavior = cwFling,
                                             contentPadding = PaddingValues(horizontal = sidePad),
                                             horizontalArrangement = Arrangement.spacedBy(gap),
+                                            modifier = Modifier.focusGroup(),
                                         ) {
-                                            items(
+                                            itemsIndexed(
                                                 items = filteredHistory,
-                                                key = { "hist_${it.item.uniqueKey}" },
-                                                contentType = { "continue_watching_card" },
-                                            ) { entry ->
-                                                ContinueWatchingCard(
-                                                    entry = entry,
-                                                    cardWidth = cwWidth,
-                                                    onPlayClick = {
-                                                        onQuickPlay(entry.item, entry.season, entry.episode)
+                                                key = { _, it -> "hist_${it.item.uniqueKey}" },
+                                                contentType = { _, _ -> "continue_watching_card" },
+                                            ) { idx, entry ->
+                                                Box(
+                                                    modifier = Modifier.onPreviewKeyEvent { event ->
+                                                        if (event.type == KeyEventType.KeyDown) {
+                                                            when {
+                                                                event.key == Key.DirectionRight && idx == filteredHistory.lastIndex -> true
+                                                                event.key == Key.DirectionLeft && idx == 0 -> true
+                                                                else -> false
+                                                            }
+                                                        } else {
+                                                            false
+                                                        }
                                                     },
-                                                )
+                                                ) {
+                                                    ContinueWatchingCard(
+                                                        entry = entry,
+                                                        cardWidth = cwWidth,
+                                                        onPlayClick = {
+                                                            onQuickPlay(entry.item, entry.season, entry.episode)
+                                                        },
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -736,6 +763,7 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 18.dp)
+                                        .focusGroup()
                                         .scrollRevealItem(
                                             listState = listState,
                                             itemKey = rowKey,
@@ -746,11 +774,23 @@ fun HomeScreen(
                                         ),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    rowItems.forEach { item ->
+                                    rowItems.forEachIndexed { idx, item ->
                                         ExplorePosterCell(
                                             item = item,
                                             onClick = { onItemClick(item) },
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .onPreviewKeyEvent { event ->
+                                                    if (event.type == KeyEventType.KeyDown) {
+                                                        when {
+                                                            event.key == Key.DirectionRight && idx == rowItems.lastIndex -> true
+                                                            event.key == Key.DirectionLeft && idx == 0 -> true
+                                                            else -> false
+                                                        }
+                                                    } else {
+                                                        false
+                                                    }
+                                                },
                                         )
                                     }
                                     repeat(discoverCols - rowItems.size) {
@@ -787,7 +827,7 @@ fun HomeScreen(
 
                     // Clean, native Material 3 circular pull-to-refresh disc (no cluttered text pill)
                     val indicatorProgress = (pullOffset.value / triggerPx).coerceIn(0f, 1.25f)
-                    if (pullOffset.value > 4f || isRefreshing) {
+                    if (!isTv && (pullOffset.value > 4f || isRefreshing)) {
                         val clamped = indicatorProgress.coerceIn(0f, 1f)
                         Box(
                             modifier = Modifier
@@ -941,6 +981,7 @@ private fun NetflikHeroSection(
     onOpenTvMode: () -> Unit,
     onOpenTokenDialog: () -> Unit,
     autoRotateEnabled: Boolean = true,
+    showWideTopBar: Boolean = false,
 ) {
     var showMoreDropdown by remember { mutableStateOf(false) }
     var activeHeroItem by remember(filterKey, items) { mutableStateOf(items.firstOrNull()) }
@@ -1117,45 +1158,58 @@ private fun NetflikHeroSection(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding(),
+                .then(if (showWideTopBar) Modifier else Modifier.statusBarsPadding()),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 0.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                NetflikWordmark(heightDp = 28, onDarkSurface = true)
-
+            if (!showWideTopBar) {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 0.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    IconButton(
-                        onClick = onSearchTap,
-                        modifier = Modifier.testTag("home_search_button"),
+                    NetflikWordmark(heightDp = 28, onDarkSurface = true)
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = stringResource(R.string.nav_search),
-                            tint = Color.White,
-                        )
-                    }
-                    IconButton(
-                        onClick = onOpenTokenDialog,
-                        modifier = Modifier.testTag("home_token_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Key,
-                            contentDescription = stringResource(R.string.token_manage_cd),
-                            tint = Color.White,
-                        )
+                        IconButton(
+                            onClick = onOpenTvMode,
+                            modifier = Modifier.testTag("home_top_tv_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LiveTv,
+                                contentDescription = stringResource(R.string.nav_tv_mode),
+                                tint = Color.White,
+                            )
+                        }
+                        IconButton(
+                            onClick = onSearchTap,
+                            modifier = Modifier.testTag("home_search_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = stringResource(R.string.nav_search),
+                                tint = Color.White,
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenTokenDialog,
+                            modifier = Modifier.testTag("home_token_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = stringResource(R.string.token_manage_cd),
+                                tint = Color.White,
+                            )
+                        }
                     }
                 }
+                Spacer(modifier = Modifier.height(2.dp))
+            } else {
+                Spacer(modifier = Modifier.height(6.dp))
             }
-
-            Spacer(modifier = Modifier.height(2.dp))
 
             // Original top tab bar: All | TV Show | Movies | Kids | More ⌄ (all perfectly aligned on one baseline)
             val primaryTabs = remember {

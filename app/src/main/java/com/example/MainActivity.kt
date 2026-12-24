@@ -13,35 +13,56 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,7 +72,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -60,8 +85,12 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -73,6 +102,7 @@ import com.example.ui.MainViewModel
 import com.example.ui.components.NetflikFloatingNavBar
 import com.example.ui.components.NetflikNavIcons
 import com.example.ui.components.NetflikSplashScreen
+import com.example.ui.components.NetflikWordmark
 import com.example.ui.components.TmdbTokenDialog
 import com.example.ui.components.rememberCollapsibleNavState
 import com.example.ui.screens.DetailScreen
@@ -87,6 +117,7 @@ import com.example.ui.screens.WatchlistScreen
 import com.example.ui.theme.DevicePerformance
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalIsLowEndDevice
+import com.example.ui.theme.LocalIsTelevisionDevice
 import com.example.ui.theme.NetflikDarkNavBarBg
 import com.example.ui.theme.NetflikDarkNavInactive
 import com.example.ui.theme.NetflikLightNavBarBg
@@ -142,9 +173,11 @@ class MainActivity : ComponentActivity() {
             val openTv by pendingOpenTvState
             val openHome by pendingOpenHomeState
             val isLowEndDevice = remember { DevicePerformance.isLowEndDevice(applicationContext) }
+            val isTvDevice = remember { DevicePerformance.isTelevisionDevice(applicationContext) }
             StreambertTheme(darkTheme = resolvedDarkTheme) {
                 androidx.compose.runtime.CompositionLocalProvider(
                     LocalIsLowEndDevice provides isLowEndDevice,
+                    LocalIsTelevisionDevice provides isTvDevice,
                 ) {
                     NetflikApp(
                         viewModel = viewModel,
@@ -214,6 +247,9 @@ private fun NetflikApp(
     var isTvMode by rememberSaveable { mutableStateOf(false) }
     var modeInitialized by rememberSaveable { mutableStateOf(false) }
     var modeTransitionTargetTv by remember { mutableStateOf<Boolean?>(null) }
+    var isWideSearchExpanded by rememberSaveable { mutableStateOf(false) }
+    val wideSearchFocusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     val navState = rememberCollapsibleNavState()
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
@@ -366,9 +402,14 @@ private fun NetflikApp(
         navState.reset()
     }
 
-    // Pressing Back on Settings / Search / Library returns cleanly to Home
-    BackHandler(enabled = !isTvMode && topOverlay == null && selectedTab != MainTab.HOME) {
-        switchTab(MainTab.HOME)
+    // Pressing Back collapses wide search bar first, then returns to Home
+    BackHandler(enabled = !isTvMode && topOverlay == null && (isWideSearchExpanded || selectedTab != MainTab.HOME)) {
+        if (isWideSearchExpanded) {
+            isWideSearchExpanded = false
+            focusManager.clearFocus()
+        } else {
+            switchTab(MainTab.HOME)
+        }
     }
 
     Box(
@@ -381,6 +422,7 @@ private fun NetflikApp(
                     topOverlay == null &&
                     ((event.isCtrlPressed && event.key == Key.F) || event.key == Key.Search)
                 ) {
+                    isWideSearchExpanded = true
                     switchTab(MainTab.SEARCH)
                     true
                 } else {
@@ -390,7 +432,13 @@ private fun NetflikApp(
     ) {
         if (!isTvMode) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useNavRail = maxWidth >= 600.dp
+            val useTopBar = maxWidth >= 600.dp
+
+            LaunchedEffect(isWideSearchExpanded, useTopBar) {
+                if (isWideSearchExpanded && useTopBar) {
+                    runCatching { wideSearchFocusRequester.requestFocus() }
+                }
+            }
 
             val tabContent: @Composable (Modifier) -> Unit = { contentModifier ->
                 AnimatedContent(
@@ -432,6 +480,7 @@ private fun NetflikApp(
                             onSaveToken = viewModel::saveTmdbToken,
                             isSavingToken = isSavingToken,
                             tokenError = tokenError,
+                            showWideTopBar = useTopBar,
                             modifier = Modifier.fillMaxSize(),
                         )
                         MainTab.SEARCH -> SearchScreen(
@@ -495,47 +544,229 @@ private fun NetflikApp(
                 }
             }
 
-            if (useNavRail) {
-                Row(
+            if (useTopBar) {
+                val wideNavItems = remember {
+                    mainDestinations.filter { it.tab != MainTab.SEARCH }
+                }
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background),
+                        .background(MaterialTheme.colorScheme.background)
+                        .windowInsetsPadding(WindowInsets.navigationBars),
                 ) {
-                    NavigationRail(
-                        containerColor = navBarBg,
+                    Column(
                         modifier = Modifier
-                            .fillMaxHeight()
+                            .fillMaxWidth()
+                            .background(navBarBg)
                             .statusBarsPadding()
                             .displayCutoutPadding(),
                     ) {
-                        mainDestinations.forEach { dest ->
-                            val selected = selectedTab == dest.tab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { switchTab(dest.tab) },
-                                icon = {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp)
+                                .padding(horizontal = 20.dp)
+                                .focusGroup(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            NetflikWordmark(heightDp = 24, onDarkSurface = isDark)
+                            Spacer(modifier = Modifier.width(24.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                wideNavItems.forEach { dest ->
+                                    val selected = selectedTab == dest.tab
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .height(48.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                if (isWideSearchExpanded) isWideSearchExpanded = false
+                                                switchTab(dest.tab)
+                                            }
+                                            .padding(horizontal = 12.dp)
+                                            .testTag(dest.testTag),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = stringResource(dest.labelRes),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) MaterialTheme.colorScheme.primary else navInactive,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (selected) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .padding(bottom = 8.dp)
+                                                    .width(22.dp)
+                                                    .height(2.5.dp)
+                                                    .clip(RoundedCornerShape(2.dp))
+                                                    .background(MaterialTheme.colorScheme.primary),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        val next = !isWideSearchExpanded
+                                        isWideSearchExpanded = next
+                                        if (!next) {
+                                            focusManager.clearFocus()
+                                            if (selectedTab == MainTab.SEARCH && searchQuery.isBlank()) {
+                                                switchTab(MainTab.HOME)
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("wide_movie_search_toggle"),
+                                ) {
                                     Icon(
-                                        imageVector = dest.icon,
-                                        contentDescription = stringResource(dest.labelRes),
+                                        imageVector = if (isWideSearchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                                        contentDescription = if (isWideSearchExpanded) {
+                                            stringResource(R.string.action_close_search)
+                                        } else {
+                                            stringResource(R.string.nav_search)
+                                        },
+                                        tint = if (isWideSearchExpanded || selectedTab == MainTab.SEARCH) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onBackground
+                                        },
                                     )
-                                },
-                                label = { Text(stringResource(dest.labelRes)) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = Color.Transparent,
-                                    unselectedIconColor = navInactive,
-                                    unselectedTextColor = navInactive,
-                                ),
-                                modifier = Modifier.testTag(dest.testTag),
-                            )
+                                }
+                                IconButton(
+                                    onClick = { modeTransitionTargetTv = true },
+                                    modifier = Modifier.testTag("wide_movie_tv_mode_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LiveTv,
+                                        contentDescription = stringResource(R.string.nav_tv_mode),
+                                        tint = MaterialTheme.colorScheme.onBackground,
+                                    )
+                                }
+                            }
                         }
+
+                        AnimatedVisibility(
+                            visible = isWideSearchExpanded,
+                            enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(160)),
+                            exit = shrinkVertically(tween(170, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 20.dp, end = 12.dp, bottom = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Box(
+                                        modifier = Modifier.weight(1f),
+                                        contentAlignment = Alignment.CenterStart,
+                                    ) {
+                                        if (searchQuery.isEmpty()) {
+                                            Text(
+                                                text = stringResource(R.string.search_placeholder),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = searchQuery,
+                                            onValueChange = { next ->
+                                                if (selectedTab != MainTab.SEARCH) {
+                                                    switchTab(MainTab.SEARCH)
+                                                }
+                                                viewModel.onSearchQueryChange(next)
+                                            },
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                color = MaterialTheme.colorScheme.onBackground,
+                                            ),
+                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                            keyboardActions = KeyboardActions(
+                                                onSearch = {
+                                                    if (selectedTab != MainTab.SEARCH) {
+                                                        switchTab(MainTab.SEARCH)
+                                                    }
+                                                    viewModel.submitSearch(searchQuery)
+                                                    focusManager.clearFocus()
+                                                },
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .focusRequester(wideSearchFocusRequester)
+                                                .testTag("wide_movie_search_input"),
+                                        )
+                                    }
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = { viewModel.onSearchQueryChange("") },
+                                            modifier = Modifier.testTag("wide_movie_search_clear"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = stringResource(R.string.action_clear),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        isWideSearchExpanded = false
+                                        focusManager.clearFocus()
+                                        if (selectedTab == MainTab.SEARCH && searchQuery.isBlank()) {
+                                            switchTab(MainTab.HOME)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("wide_movie_search_close"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.action_close_search),
+                                        tint = MaterialTheme.colorScheme.onBackground,
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                            thickness = 0.5.dp,
+                        )
                     }
                     tabContent(
                         Modifier
                             .weight(1f)
-                            .fillMaxHeight()
-                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .fillMaxWidth()
                     )
                 }
             } else {

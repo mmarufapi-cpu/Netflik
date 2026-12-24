@@ -58,6 +58,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -70,6 +71,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -878,7 +880,7 @@ fun OfflineVideoPlayerScreen(
                                     add("Offline")
                                     if (activeEntry.size.isNotBlank()) add(activeEntry.size)
                                     videoResolutionLabel?.let { add(it) }
-                                }.joinToString(" • ")
+                                }.joinToString(" · ")
                                 Text(
                                     text = meta,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -886,81 +888,50 @@ fun OfflineVideoPlayerScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (existingSubtitles.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { showSubtitleSheet = true },
+                                        modifier = Modifier.testTag("offline_subtitles_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ClosedCaption,
+                                            contentDescription = stringResource(R.string.offline_subtitles_title),
+                                            tint = if (selectedSubtitlePath != null) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { showSpeedSheet = true }
+                                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                                        .testTag("offline_speed_button"),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.OfflinePin,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
                                     Text(
-                                        text = stringResource(R.string.offline_saved_label),
+                                        text = formatSpeedLabel(playbackSpeed),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.onBackground,
                                     )
                                 }
                             }
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (existingSubtitles.isNotEmpty()) {
-                                    Surface(
-                                        onClick = { showSubtitleSheet = true },
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.surfaceContainer,
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("offline_subtitles_button"),
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.ClosedCaption,
-                                                contentDescription = stringResource(R.string.offline_subtitles_title),
-                                                tint = if (selectedSubtitlePath != null) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurface
-                                                },
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Surface(
-                                    onClick = { showSpeedSheet = true },
-                                    shape = RoundedCornerShape(24.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("offline_speed_button"),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Speed,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Text(
-                                            text = formatSpeedLabel(playbackSpeed),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    }
-                                }
-                            }
                         }
 
                         Spacer(modifier = Modifier.height(16.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), thickness = 0.5.dp)
                         Spacer(modifier = Modifier.height(14.dp))
 
                         Row(
@@ -1034,14 +1005,20 @@ fun OfflineVideoPlayerScreen(
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onBackground,
                             )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                queueItems.forEach { item ->
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Column {
+                                queueItems.forEachIndexed { idx, item ->
                                     OfflineDownloadItemCard(
                                         item = item,
                                         isActive = item.id == activeEntry.id,
                                         onClick = { selectDownload(item) },
                                     )
+                                    if (idx < queueItems.lastIndex) {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                            thickness = 0.5.dp,
+                                        )
+                                    }
                                 }
                             }
                         }
