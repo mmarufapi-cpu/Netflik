@@ -13,11 +13,13 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,13 +41,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoMode
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.List
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -54,12 +61,16 @@ import androidx.compose.material.icons.rounded.TvOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -112,6 +123,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.ImageLoader
 import com.example.R
+import com.example.ui.components.netflikInteractiveFocus
 import com.example.ui.theme.DevicePerformance
 import kotlinx.coroutines.delay
 
@@ -137,9 +149,13 @@ fun TvPlayerScreen(
     var isFullscreen by remember { mutableStateOf(false) }
     val inFullscreen = isFullscreen || isDeviceLandscape
     var controlsVisible by remember { mutableStateOf(true) }
+    var controlsTick by remember { mutableIntStateOf(0) }
     var isBuffering by remember { mutableStateOf(true) }
     var isPlaying by remember { mutableStateOf(false) }
     var streamError by remember { mutableStateOf<String?>(null) }
+    var showStreamsSheet by remember { mutableStateOf(false) }
+    var showChannelsSheet by remember { mutableStateOf(false) }
+    val anySheetOpen = showStreamsSheet || showChannelsSheet
 
     // -1 means Auto mode (only when multiple streams exist); >= 0 means a specific stream index
     val hasMultipleStreams = channel.streams.size > 1
@@ -230,10 +246,12 @@ fun TvPlayerScreen(
     }
 
     // Auto-hide player controls after a short idle period when playing
-    LaunchedEffect(controlsVisible, isPlaying, streamError, isBuffering) {
-        if (controlsVisible && isPlaying && streamError == null && !isBuffering) {
+    LaunchedEffect(controlsVisible, controlsTick, isPlaying, streamError, isBuffering, anySheetOpen) {
+        if (controlsVisible && isPlaying && streamError == null && !isBuffering && !anySheetOpen) {
             delay(3800)
-            controlsVisible = false
+            if (!anySheetOpen) {
+                controlsVisible = false
+            }
         }
     }
 
@@ -418,8 +436,8 @@ fun TvPlayerScreen(
     }
 
     val playerFocusRequester = remember { FocusRequester() }
-    LaunchedEffect(channel.id, inFullscreen) {
-        if (inFullscreen) {
+    LaunchedEffect(channel.id, inFullscreen, anySheetOpen) {
+        if (inFullscreen && !anySheetOpen) {
             runCatching { playerFocusRequester.requestFocus() }
         }
     }
@@ -431,27 +449,31 @@ fun TvPlayerScreen(
                 .focusRequester(playerFocusRequester)
                 .focusable()
                 .onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    if (event.type != KeyEventType.KeyDown || anySheetOpen) return@onPreviewKeyEvent false
                     when (event.key) {
                         Key.Spacebar, Key.MediaPlayPause -> {
                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                             controlsVisible = true
+                            controlsTick++
                             true
                         }
                         Key.ChannelUp, Key.PageUp -> {
                             switchRelativeChannel(1)
                             controlsVisible = true
+                            controlsTick++
                             true
                         }
                         Key.ChannelDown, Key.PageDown -> {
                             switchRelativeChannel(-1)
                             controlsVisible = true
+                            controlsTick++
                             true
                         }
                         Key.DirectionUp -> {
                             if (inFullscreen && !controlsVisible) {
                                 switchRelativeChannel(-1)
                                 controlsVisible = true
+                                controlsTick++
                                 true
                             } else false
                         }
@@ -459,16 +481,37 @@ fun TvPlayerScreen(
                             if (inFullscreen && !controlsVisible) {
                                 switchRelativeChannel(1)
                                 controlsVisible = true
+                                controlsTick++
+                                true
+                            } else false
+                        }
+                        Key.S -> {
+                            if (channel.streams.isNotEmpty()) {
+                                controlsVisible = true
+                                controlsTick++
+                                showStreamsSheet = true
+                                true
+                            } else false
+                        }
+                        Key.C, Key.L -> {
+                            if (allChannels.size > 1) {
+                                controlsVisible = true
+                                controlsTick++
+                                showChannelsSheet = true
                                 true
                             } else false
                         }
                         Key.F -> {
-                            isFullscreen = !isFullscreen
-                            true
+                            if (!isDeviceLandscape || isFullscreen) {
+                                isFullscreen = !isFullscreen
+                                controlsTick++
+                                true
+                            } else false
                         }
                         Key.Enter, Key.DirectionCenter -> {
                             if (inFullscreen && !controlsVisible) {
                                 controlsVisible = true
+                                controlsTick++
                                 true
                             } else false
                         }
@@ -486,7 +529,10 @@ fun TvPlayerScreen(
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = { controlsVisible = !controlsVisible },
+                    onClick = {
+                        controlsVisible = !controlsVisible
+                        controlsTick++
+                    },
                 ),
         ) {
             AndroidView(
@@ -570,7 +616,9 @@ fun TvPlayerScreen(
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                                     shape = RoundedCornerShape(24.dp),
-                                    modifier = Modifier.testTag("tv_switch_to_auto_button"),
+                                    modifier = Modifier
+                                        .netflikInteractiveFocus(shape = RoundedCornerShape(24.dp))
+                                        .testTag("tv_switch_to_auto_button"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.AutoMode,
@@ -588,6 +636,9 @@ fun TvPlayerScreen(
                                 },
                                 shape = RoundedCornerShape(24.dp),
                                 color = Color.White.copy(alpha = 0.16f),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .netflikInteractiveFocus(shape = RoundedCornerShape(24.dp)),
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -625,7 +676,7 @@ fun TvPlayerScreen(
                                     listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
                                 )
                             )
-                            .then(if (inFullscreen) Modifier.statusBarsPadding() else Modifier)
+                            .then(if (inFullscreen) Modifier.statusBarsPadding().displayCutoutPadding() else Modifier)
                             .padding(horizontal = 6.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -639,7 +690,9 @@ fun TvPlayerScreen(
                                 onClick = {
                                     if (isFullscreen) isFullscreen = false else onBack()
                                 },
-                                modifier = Modifier.testTag("tv_player_back_button"),
+                                modifier = Modifier
+                                    .netflikInteractiveFocus(shape = CircleShape)
+                                    .testTag("tv_player_back_button"),
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -661,8 +714,13 @@ fun TvPlayerScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             LivePillBadge()
                             IconButton(
-                                onClick = { onToggleFavorite(channel.id) },
-                                modifier = Modifier.testTag("tv_player_favorite_button"),
+                                onClick = {
+                                    controlsTick++
+                                    onToggleFavorite(channel.id)
+                                },
+                                modifier = Modifier
+                                    .netflikInteractiveFocus(shape = CircleShape)
+                                    .testTag("tv_player_favorite_button"),
                             ) {
                                 Icon(
                                     imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
@@ -677,6 +735,7 @@ fun TvPlayerScreen(
                     if (streamError == null && !isBuffering) {
                         Surface(
                             onClick = {
+                                controlsTick++
                                 if (exoPlayer.isPlaying) {
                                     exoPlayer.pause()
                                 } else {
@@ -688,6 +747,7 @@ fun TvPlayerScreen(
                             modifier = Modifier
                                 .size(58.dp)
                                 .align(Alignment.Center)
+                                .netflikInteractiveFocus(shape = CircleShape)
                                 .testTag("tv_player_play_pause"),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -701,18 +761,18 @@ fun TvPlayerScreen(
                         }
                     }
 
-                    // Bottom scrim + stream info + fullscreen button
+                    // Bottom scrim + interactive Stream & Channels pills + Fullscreen toggle
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.BottomCenter)
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.80f))
                                 )
                             )
-                            .then(if (inFullscreen) Modifier.navigationBarsPadding() else Modifier)
-                            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 6.dp),
+                            .then(if (inFullscreen) Modifier.navigationBarsPadding().displayCutoutPadding() else Modifier)
+                            .padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -721,24 +781,112 @@ fun TvPlayerScreen(
                             append("Stream ${safeStreamIndex + 1}/${channel.streams.size.coerceAtLeast(1)}")
                             currentStream?.quality?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
                         }
-                        Text(
-                            text = streamStatus,
-                            color = Color.White.copy(alpha = 0.9f),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = { isFullscreen = !isFullscreen },
-                            modifier = Modifier.testTag("tv_player_fullscreen_button"),
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(
-                                imageVector = if (inFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                contentDescription = if (inFullscreen) "Exit fullscreen" else "Fullscreen",
-                                tint = Color.White,
-                            )
+                            if (channel.streams.isNotEmpty()) {
+                                Surface(
+                                    onClick = {
+                                        controlsTick++
+                                        showStreamsSheet = true
+                                    },
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = Color.Black.copy(alpha = 0.56f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .height(48.dp)
+                                        .netflikInteractiveFocus(shape = RoundedCornerShape(24.dp))
+                                        .testTag("tv_player_streams_button"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (channel.streams.size > 1 && selectedStreamMode == -1) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AutoMode,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                        Text(
+                                            text = streamStatus,
+                                            color = Color.White.copy(alpha = 0.94f),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = streamStatus,
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
+                            if (inFullscreen && allChannels.size > 1) {
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Surface(
+                                    onClick = {
+                                        controlsTick++
+                                        showChannelsSheet = true
+                                    },
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = Color.Black.copy(alpha = 0.56f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .height(48.dp)
+                                        .netflikInteractiveFocus(shape = RoundedCornerShape(24.dp))
+                                        .testTag("tv_player_channels_button"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.List,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.tv_channels_sheet_title),
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!inFullscreen || isFullscreen) {
+                            IconButton(
+                                onClick = { isFullscreen = !isFullscreen },
+                                modifier = Modifier
+                                    .netflikInteractiveFocus(shape = CircleShape)
+                                    .testTag("tv_player_fullscreen_button"),
+                            ) {
+                                Icon(
+                                    imageVector = if (inFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                    contentDescription = if (inFullscreen) "Exit fullscreen" else "Fullscreen",
+                                    tint = Color.White,
+                                )
+                            }
                         }
                     }
                 }
@@ -993,6 +1141,338 @@ fun TvPlayerScreen(
             }
         }
         }
+        }
+    }
+
+    if (showStreamsSheet && channel.streams.isNotEmpty()) {
+        TvStreamsSheet(
+            channel = channel,
+            selectedStreamMode = selectedStreamMode,
+            activeStreamIndex = safeStreamIndex,
+            onSelectAuto = {
+                selectedStreamMode = -1
+                failedIndices = emptySet()
+                activeStreamIndex = 0
+                reloadNonce++
+                showStreamsSheet = false
+            },
+            onSelectStream = { idx ->
+                selectedStreamMode = idx
+                failedIndices = emptySet()
+                activeStreamIndex = idx
+                reloadNonce++
+                showStreamsSheet = false
+            },
+            onDismiss = { showStreamsSheet = false },
+        )
+    }
+
+    if (showChannelsSheet && allChannels.isNotEmpty()) {
+        val similarChannels = remember(channel.id, channel.category, allChannels) {
+            val sameCat = allChannels.filter { it.category.equals(channel.category, ignoreCase = true) }
+            if (sameCat.size >= 4) sameCat else allChannels
+        }
+        TvChannelsSheet(
+            activeChannelId = channel.id,
+            favoriteChannels = favoriteChannels,
+            similarChannels = similarChannels,
+            allChannels = allChannels,
+            imageLoader = imageLoader,
+            onSelectChannel = { next ->
+                showChannelsSheet = false
+                if (next.id != channel.id) onSelectChannel(next)
+            },
+            onDismiss = { showChannelsSheet = false },
+        )
+    }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TvStreamsSheet(
+    channel: TvChannel,
+    selectedStreamMode: Int,
+    activeStreamIndex: Int,
+    onSelectAuto: () -> Unit,
+    onSelectStream: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.tv_streams_sheet_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(bottom = 10.dp),
+            )
+            if (channel.streams.size > 1) {
+                val isAutoSelected = selectedStreamMode == -1
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .netflikInteractiveFocus(shape = RoundedCornerShape(8.dp), scaleOnFocus = 1.01f, scaleOnHover = 1.0f)
+                        .clickable(onClick = onSelectAuto)
+                        .padding(vertical = 14.dp, horizontal = 4.dp)
+                        .testTag("tv_sheet_stream_auto"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Auto",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (isAutoSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isAutoSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            text = stringResource(R.string.tv_auto_stream_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (isAutoSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    thickness = 0.5.dp,
+                )
+            }
+            channel.streams.forEachIndexed { idx, link ->
+                val isSelected = selectedStreamMode == idx || (selectedStreamMode == -1 && activeStreamIndex == idx)
+                val label = buildString {
+                    append("Stream ${idx + 1}")
+                    if (link.quality.isNotBlank()) append(" · ${link.quality}")
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .netflikInteractiveFocus(shape = RoundedCornerShape(8.dp), scaleOnFocus = 1.01f, scaleOnHover = 1.0f)
+                        .clickable { onSelectStream(idx) }
+                        .padding(vertical = 14.dp, horizontal = 4.dp)
+                        .testTag("tv_sheet_stream_$idx"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                    )
+                    if (selectedStreamMode == idx || (selectedStreamMode == -1 && activeStreamIndex == idx && channel.streams.size == 1)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                if (idx < channel.streams.lastIndex) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        thickness = 0.5.dp,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TvChannelsSheet(
+    activeChannelId: String,
+    favoriteChannels: List<TvChannel>,
+    similarChannels: List<TvChannel>,
+    allChannels: List<TvChannel>,
+    imageLoader: ImageLoader,
+    onSelectChannel: (TvChannel) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedFilter by remember {
+        mutableIntStateOf(if (favoriteChannels.isNotEmpty()) 0 else 1)
+    }
+    val tabItems = listOf(
+        0 to stringResource(R.string.tv_tab_favorites_short),
+        1 to stringResource(R.string.tv_tab_same_category),
+        2 to stringResource(R.string.tv_tab_all_short),
+    )
+    val visibleChannels = when (selectedFilter) {
+        0 -> favoriteChannels
+        1 -> similarChannels
+        else -> allChannels
+    }
+
+    val listState = rememberLazyListState()
+    LaunchedEffect(selectedFilter, activeChannelId) {
+        val activeIdx = visibleChannels.indexOfFirst { it.id == activeChannelId }
+        if (activeIdx >= 0) {
+            listState.scrollToItem(activeIdx)
+        } else {
+            listState.scrollToItem(0)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .height(440.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.tv_channels_sheet_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                tabItems.forEach { (id, label) ->
+                    val active = selectedFilter == id
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .netflikInteractiveFocus(shape = RoundedCornerShape(8.dp), scaleOnFocus = 1.03f, scaleOnHover = 1.01f)
+                            .clickable { selectedFilter = id }
+                            .padding(horizontal = 10.dp)
+                            .testTag("tv_sheet_tab_$id"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (active) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 8.dp)
+                                    .width(22.dp)
+                                    .height(2.5.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(MaterialTheme.colorScheme.primary),
+                            )
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                thickness = 0.5.dp,
+            )
+            if (visibleChannels.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (selectedFilter == 0) R.string.tv_empty_favorites else R.string.tv_empty_channels,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+                ) {
+                    items(visibleChannels, key = { "sheet_ch_${selectedFilter}_${it.id}" }) { ch ->
+                        val isCurrent = ch.id == activeChannelId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .netflikInteractiveFocus(shape = RoundedCornerShape(8.dp), scaleOnFocus = 1.015f, scaleOnHover = 1.005f)
+                                .clickable { onSelectChannel(ch) }
+                                .padding(vertical = 10.dp, horizontal = 4.dp)
+                                .testTag("tv_sheet_channel_${ch.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            TvChannelLogoCircle(
+                                logoUrl = ch.logoUrl,
+                                channelName = ch.name,
+                                imageLoader = imageLoader,
+                                sizeDp = 44,
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = ch.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (ch.metaLine.isNotBlank()) {
+                                    Text(
+                                        text = ch.metaLine,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (isCurrent) {
+                                LivePillBadge()
+                            }
+                        }
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            thickness = 0.5.dp,
+                            modifier = Modifier.padding(start = 56.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }

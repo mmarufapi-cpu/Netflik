@@ -14,8 +14,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +63,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -73,8 +76,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -104,6 +115,7 @@ import com.example.player.StreamHealthTracker
 import com.example.player.StreamProbeState
 import com.example.player.StreamSources
 import com.example.ui.components.NetflikWordmark
+import com.example.ui.components.netflikInteractiveFocus
 import com.example.ui.theme.NetflikGold
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -509,8 +521,7 @@ fun PlayerRoute(
                 val inRightMenuZone = startPos.x > w * 0.72f
                 val inBottomBarZone = startPos.y > h * 0.78f
                 val inOwnTopControls = inFullscreenMode && overlayControlsVisible &&
-                    startPos.y < 84.dp.toPx() &&
-                    startPos.x < 460.dp.toPx()
+                    startPos.y < 88.dp.toPx()
                 val inCenterPlayZone = overlayControlsVisible &&
                     abs(startPos.x - w / 2f) < 40.dp.toPx() &&
                     abs(startPos.y - h / 2f) < 40.dp.toPx()
@@ -522,10 +533,80 @@ fun PlayerRoute(
         }
     }
 
+    val playerFocusRequester = remember { FocusRequester() }
+    val canExitFullscreen = isLandscapeFullscreen || customView != null
+    LaunchedEffect(inFullscreenMode, anySheetOpen) {
+        if (inFullscreenMode && !anySheetOpen) {
+            runCatching { playerFocusRequester.requestFocus() }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF121212)),
+            .background(Color(0xFF121212))
+            .focusRequester(playerFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown || anySheetOpen) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.Spacebar, Key.MediaPlayPause -> {
+                        playPauseSignal += 1
+                        isPlaying = !isPlaying
+                        overlayControlsVisible = true
+                        controlsToggleTick += 1
+                        true
+                    }
+                    Key.DirectionUp, Key.DirectionDown -> {
+                        if (inFullscreenMode && !overlayControlsVisible) {
+                            overlayControlsVisible = true
+                            controlsToggleTick += 1
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.DirectionCenter, Key.Enter -> {
+                        if (inFullscreenMode && !overlayControlsVisible) {
+                            overlayControlsVisible = true
+                            controlsToggleTick += 1
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.S -> {
+                        overlayControlsVisible = true
+                        controlsToggleTick += 1
+                        showSourceSheet = true
+                        true
+                    }
+                    Key.E -> {
+                        if (!args.item.isMovie) {
+                            overlayControlsVisible = true
+                            controlsToggleTick += 1
+                            showEpisodesSheet = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.F -> {
+                        if (!isDeviceLandscape || isLandscapeFullscreen || customView != null) {
+                            if (canExitFullscreen) {
+                                dismissCustomViewIfAny()
+                                isLandscapeFullscreen = false
+                            } else {
+                                isLandscapeFullscreen = true
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false
+                }
+            },
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             AnimatedVisibility(visible = !inFullscreenMode) {
@@ -727,7 +808,9 @@ fun PlayerRoute(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = Color.White,
                                 ),
-                                modifier = Modifier.testTag("retry_auto_button"),
+                                modifier = Modifier
+                                    .netflikInteractiveFocus(shape = RoundedCornerShape(24.dp))
+                                    .testTag("retry_auto_button"),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Refresh,
@@ -737,7 +820,10 @@ fun PlayerRoute(
                                 Spacer(modifier = Modifier.size(6.dp))
                                 Text(stringResource(R.string.stream_retry_auto))
                             }
-                            TextButton(onClick = { showSourceSheet = true }) {
+                            TextButton(
+                                onClick = { showSourceSheet = true },
+                                modifier = Modifier.netflikInteractiveFocus(shape = RoundedCornerShape(24.dp)),
+                            ) {
                                 Text(stringResource(R.string.stream_choose_another), color = Color.White)
                             }
                         }
@@ -820,6 +906,7 @@ fun PlayerRoute(
                         border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.30f)),
                         modifier = Modifier
                             .size(60.dp)
+                            .netflikInteractiveFocus(shape = CircleShape)
                             .testTag("player_play_pause_button"),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -861,30 +948,36 @@ fun PlayerRoute(
                         manualDeadError -> {
                             Surface(
                                 onClick = { showSourceSheet = true },
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(24.dp),
                                 color = Color.Black.copy(alpha = 0.86f),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .netflikInteractiveFocus(shape = RoundedCornerShape(24.dp)),
                             ) {
                                 Text(
                                     text = stringResource(R.string.stream_choose_another),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                                 )
                             }
                         }
                         showSlowHint -> {
                             Surface(
                                 onClick = { showSourceSheet = true },
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(24.dp),
                                 color = Color.Black.copy(alpha = 0.80f),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .netflikInteractiveFocus(shape = RoundedCornerShape(24.dp)),
                             ) {
                                 Text(
                                     text = stringResource(R.string.stream_slow_hint),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                                 )
                             }
                         }
@@ -1108,157 +1201,277 @@ fun PlayerRoute(
         }
 
         if (customView != null) {
-            AndroidView(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black),
-                factory = { ctx ->
-                    FrameLayout(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
+                    .background(Color.Black)
+                    .then(passiveTapToggleModifier),
+            ) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        FrameLayout(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                        }
+                    },
+                    update = { container ->
+                        container.removeAllViews()
+                        val viewToAttach = customView ?: return@AndroidView
+                        (viewToAttach.parent as? ViewGroup)?.removeView(viewToAttach)
+                        container.addView(
+                            viewToAttach,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            ),
                         )
-                    }
-                },
-                update = { container ->
-                    container.removeAllViews()
-                    val viewToAttach = customView ?: return@AndroidView
-                    (viewToAttach.parent as? ViewGroup)?.removeView(viewToAttach)
-                    container.addView(
-                        viewToAttach,
-                        FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                        ),
-                    )
-                },
-            )
+                    },
+                )
+            }
         }
 
-        // Sleek fullscreen top-left controls (hidden on left-edge rewind taps!)
+        // Full-width fullscreen top controls with ALL mobile options (Back, Stream, Prev/Next Ep, Episodes, Save, Exit)
         AnimatedVisibility(
             visible = inFullscreenMode && overlayControlsVisible,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.TopStart)
-                .zIndex(10f)
-                .displayCutoutPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .zIndex(10f),
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent),
+                        )
+                    )
+                    .statusBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(
-                    onClick = {
-                        when {
-                            customView != null -> {
-                                dismissCustomViewIfAny()
-                                isLandscapeFullscreen = false
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        onClick = {
+                            when {
+                                customView != null -> {
+                                    dismissCustomViewIfAny()
+                                    isLandscapeFullscreen = false
+                                }
+                                isLandscapeFullscreen -> isLandscapeFullscreen = false
+                                else -> onBack()
                             }
-                            isLandscapeFullscreen -> isLandscapeFullscreen = false
-                            else -> onBack()
-                        }
-                    },
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.62f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("landscape_back_button"),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back),
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = {
-                        controlsToggleTick += 1
-                        showSourceSheet = true
-                    },
-                    shape = RoundedCornerShape(24.dp),
-                    color = Color.Black.copy(alpha = 0.64f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("landscape_sources_button"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        },
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.62f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .netflikInteractiveFocus(shape = CircleShape)
+                            .testTag("landscape_back_button"),
                     ) {
-                        Icon(
-                            imageVector = if (isAutoMode) Icons.Rounded.AutoMode else Icons.Rounded.Dns,
-                            contentDescription = null,
-                            tint = if (isAutoMode) MaterialTheme.colorScheme.primary else Color.White,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = streamDisplayText,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.action_back),
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
-                }
 
-                if (!args.item.isMovie) {
                     Surface(
                         onClick = {
                             controlsToggleTick += 1
-                            showEpisodesSheet = true
+                            showSourceSheet = true
                         },
                         shape = RoundedCornerShape(24.dp),
                         color = Color.Black.copy(alpha = 0.64f),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
                         modifier = Modifier
                             .height(48.dp)
-                            .testTag("landscape_episodes_button"),
+                            .netflikInteractiveFocus(shape = RoundedCornerShape(24.dp))
+                            .testTag("landscape_sources_button"),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.List,
-                                contentDescription = stringResource(R.string.section_episodes),
-                                tint = Color.White,
+                                imageVector = if (isAutoMode) Icons.Rounded.AutoMode else Icons.Rounded.Dns,
+                                contentDescription = null,
+                                tint = if (isAutoMode) MaterialTheme.colorScheme.primary else Color.White,
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
-                                text = "S${currentSeason}:E${currentEpisode}",
+                                text = streamDisplayText,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = Color.White,
+                                maxLines = 1,
                             )
+                        }
+                    }
+
+                    if (!args.item.isMovie) {
+                        val hasPrevEp = currentEpisode > 1
+                        val hasNextEp = currentEpisode < currentTotalEpisodes
+
+                        Surface(
+                            onClick = {
+                                if (hasPrevEp) {
+                                    controlsToggleTick += 1
+                                    selectEpisodeAndPlay(currentSeason, currentEpisode - 1, currentTotalEpisodes)
+                                }
+                            },
+                            enabled = hasPrevEp,
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = if (hasPrevEp) 0.62f else 0.34f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = if (hasPrevEp) 0.22f else 0.10f)),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .netflikInteractiveFocus(shape = CircleShape)
+                                .testTag("landscape_prev_episode_button"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                    contentDescription = stringResource(R.string.action_prev_episode),
+                                    tint = if (hasPrevEp) Color.White else Color.White.copy(alpha = 0.38f),
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                controlsToggleTick += 1
+                                showEpisodesSheet = true
+                            },
+                            shape = RoundedCornerShape(24.dp),
+                            color = Color.Black.copy(alpha = 0.64f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .netflikInteractiveFocus(shape = RoundedCornerShape(24.dp))
+                                .testTag("landscape_episodes_button"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.List,
+                                    contentDescription = stringResource(R.string.section_episodes),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = "S${currentSeason}:E${currentEpisode}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                if (hasNextEp) {
+                                    controlsToggleTick += 1
+                                    selectEpisodeAndPlay(currentSeason, currentEpisode + 1, currentTotalEpisodes)
+                                }
+                            },
+                            enabled = hasNextEp,
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = if (hasNextEp) 0.62f else 0.34f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = if (hasNextEp) 0.22f else 0.10f)),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .netflikInteractiveFocus(shape = CircleShape)
+                                .testTag("landscape_next_episode_button"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = stringResource(R.string.action_next_episode),
+                                    tint = if (hasNextEp) Color.White else Color.White.copy(alpha = 0.38f),
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
                         }
                     }
                 }
 
-                Surface(
-                    onClick = {
-                        dismissCustomViewIfAny()
-                        isLandscapeFullscreen = false
-                    },
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.62f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                    modifier = Modifier.size(48.dp),
+                Spacer(modifier = Modifier.size(8.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.FullscreenExit,
-                            contentDescription = stringResource(R.string.action_exit_fullscreen),
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp),
-                        )
+                    Surface(
+                        onClick = {
+                            controlsToggleTick += 1
+                            onToggleSave(args.item)
+                        },
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.62f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSaved) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.22f),
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .netflikInteractiveFocus(shape = CircleShape)
+                            .testTag("landscape_save_button"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                contentDescription = stringResource(if (isSaved) R.string.action_saved else R.string.action_save),
+                                tint = if (isSaved) MaterialTheme.colorScheme.primary else Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+
+                    if (canExitFullscreen) {
+                        Surface(
+                            onClick = {
+                                dismissCustomViewIfAny()
+                                isLandscapeFullscreen = false
+                            },
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.62f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .netflikInteractiveFocus(shape = CircleShape)
+                                .testTag("landscape_exit_fullscreen_button"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FullscreenExit,
+                                    contentDescription = stringResource(R.string.action_exit_fullscreen),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

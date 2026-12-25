@@ -118,6 +118,7 @@ import com.example.ui.theme.DevicePerformance
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalIsLowEndDevice
 import com.example.ui.theme.LocalIsTelevisionDevice
+import com.example.ui.theme.LocalIsTvOrChromebookDevice
 import com.example.ui.theme.NetflikDarkNavBarBg
 import com.example.ui.theme.NetflikDarkNavInactive
 import com.example.ui.theme.NetflikLightNavBarBg
@@ -174,10 +175,12 @@ class MainActivity : ComponentActivity() {
             val openHome by pendingOpenHomeState
             val isLowEndDevice = remember { DevicePerformance.isLowEndDevice(applicationContext) }
             val isTvDevice = remember { DevicePerformance.isTelevisionDevice(applicationContext) }
+            val isTvOrChromebook = remember { DevicePerformance.isTvOrChromebookDevice(applicationContext) }
             StreambertTheme(darkTheme = resolvedDarkTheme) {
                 androidx.compose.runtime.CompositionLocalProvider(
                     LocalIsLowEndDevice provides isLowEndDevice,
                     LocalIsTelevisionDevice provides isTvDevice,
+                    LocalIsTvOrChromebookDevice provides isTvOrChromebook,
                 ) {
                     NetflikApp(
                         viewModel = viewModel,
@@ -431,8 +434,13 @@ private fun NetflikApp(
             },
     ) {
         if (!isTvMode) {
+        val isTvOrChromebook = LocalIsTvOrChromebookDevice.current
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useTopBar = maxWidth >= 600.dp
+            val useTransparentOverlayTopBar = useTopBar && isTvOrChromebook
+            val isOverHero = useTransparentOverlayTopBar &&
+                selectedTab == MainTab.HOME &&
+                homeState is HomeUiState.Success
 
             LaunchedEffect(isWideSearchExpanded, useTopBar) {
                 if (isWideSearchExpanded && useTopBar) {
@@ -481,6 +489,7 @@ private fun NetflikApp(
                             isSavingToken = isSavingToken,
                             tokenError = tokenError,
                             showWideTopBar = useTopBar,
+                            overlayTopBarHeight = if (isOverHero) 56.dp else 0.dp,
                             modifier = Modifier.fillMaxSize(),
                         )
                         MainTab.SEARCH -> SearchScreen(
@@ -548,16 +557,21 @@ private fun NetflikApp(
                 val wideNavItems = remember {
                     mainDestinations.filter { it.tab != MainTab.SEARCH }
                 }
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
-                        .windowInsetsPadding(WindowInsets.navigationBars),
-                ) {
+                val topBarOnHero = isOverHero && !isWideSearchExpanded
+                val topBarBg = when {
+                    useTransparentOverlayTopBar && isWideSearchExpanded -> navBarBg.copy(alpha = 0.90f)
+                    useTransparentOverlayTopBar -> Color.Transparent
+                    else -> navBarBg
+                }
+                val topBarInactiveColor = if (topBarOnHero) Color.White.copy(alpha = 0.88f) else navInactive
+                val topBarIconColor = if (topBarOnHero) Color.White else MaterialTheme.colorScheme.onBackground
+                val topBarWordmarkDark = if (topBarOnHero) true else isDark
+
+                val wideTopBar: @Composable (Modifier) -> Unit = { barModifier ->
                     Column(
-                        modifier = Modifier
+                        modifier = barModifier
                             .fillMaxWidth()
-                            .background(navBarBg)
+                            .background(topBarBg)
                             .statusBarsPadding()
                             .displayCutoutPadding(),
                     ) {
@@ -569,7 +583,7 @@ private fun NetflikApp(
                                 .focusGroup(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            NetflikWordmark(heightDp = 24, onDarkSurface = isDark)
+                            NetflikWordmark(heightDp = 24, onDarkSurface = topBarWordmarkDark)
                             Spacer(modifier = Modifier.width(24.dp))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -595,7 +609,7 @@ private fun NetflikApp(
                                             text = stringResource(dest.labelRes),
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (selected) MaterialTheme.colorScheme.primary else navInactive,
+                                            color = if (selected) MaterialTheme.colorScheme.primary else topBarInactiveColor,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -640,7 +654,7 @@ private fun NetflikApp(
                                         tint = if (isWideSearchExpanded || selectedTab == MainTab.SEARCH) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
-                                            MaterialTheme.colorScheme.onBackground
+                                            topBarIconColor
                                         },
                                     )
                                 }
@@ -651,7 +665,7 @@ private fun NetflikApp(
                                     Icon(
                                         imageVector = Icons.Rounded.LiveTv,
                                         contentDescription = stringResource(R.string.nav_tv_mode),
-                                        tint = MaterialTheme.colorScheme.onBackground,
+                                        tint = topBarIconColor,
                                     )
                                 }
                             }
@@ -758,16 +772,48 @@ private fun NetflikApp(
                                 }
                             }
                         }
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                            thickness = 0.5.dp,
+                        if (!useTransparentOverlayTopBar || isWideSearchExpanded) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                                thickness = 0.5.dp,
+                            )
+                        }
+                    }
+                }
+
+                if (useTransparentOverlayTopBar) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                            .windowInsetsPadding(WindowInsets.navigationBars),
+                    ) {
+                        tabContent(
+                            if (isOverHero) {
+                                Modifier.fillMaxSize()
+                            } else {
+                                Modifier
+                                    .fillMaxSize()
+                                    .statusBarsPadding()
+                                    .padding(top = 56.dp)
+                            },
+                        )
+                        wideTopBar(Modifier.align(Alignment.TopCenter))
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                            .windowInsetsPadding(WindowInsets.navigationBars),
+                    ) {
+                        wideTopBar(Modifier)
+                        tabContent(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
                         )
                     }
-                    tabContent(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    )
                 }
             } else {
                 // Full-screen scrolling content with floating collapsible capsule navigation bar overlaid

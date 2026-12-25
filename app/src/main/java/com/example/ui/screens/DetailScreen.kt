@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -71,6 +72,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -373,23 +375,90 @@ fun DetailScreen(
                     .background(MaterialTheme.colorScheme.background),
             ) {
                 val isShortLandscape = maxWidth > maxHeight && maxHeight < 520.dp
-                val detailHeroHeight = if (isShortLandscape) {
-                    (maxHeight * 0.56f).coerceIn(190.dp, 290.dp)
-                } else {
-                    410.dp.coerceAtMost((maxHeight * 0.54f).coerceAtLeast(280.dp))
+                val isWideScreen = maxWidth >= 760.dp && !isShortLandscape
+                val detailHeroHeight = when {
+                    isWideScreen -> (maxHeight * 0.72f).coerceIn(390.dp, 540.dp)
+                    isShortLandscape -> (maxHeight * 0.56f).coerceIn(190.dp, 290.dp)
+                    else -> 410.dp.coerceAtMost((maxHeight * 0.54f).coerceAtLeast(280.dp))
                 }
                 val recCols = when {
                     maxWidth >= 900.dp -> 6
                     maxWidth >= 600.dp -> 4
                     else -> 3
                 }
-                val bodyMaxWidth = if (maxWidth >= 840.dp) 820.dp else maxWidth
+                val contentMaxWidth = when {
+                    maxWidth >= 1120.dp -> 1080.dp
+                    isWideScreen -> 920.dp
+                    else -> maxWidth
+                }
+                val sidePad = if (isWideScreen) 28.dp else 20.dp
+                val detailPosterWidth = if (maxWidth >= 1040.dp) 196.dp else 164.dp
+                val wideOverviewMaxLines = if (maxHeight < 680.dp) 3 else 4
+
+                val isUpcoming = detail.isUpcoming
+                val isReminderSet = remember(item.uniqueKey, reminderStateTick) {
+                    ReleaseReminderStore.isScheduled(context, item.uniqueKey)
+                }
+                val targetSeason = if (item.isMovie) null else state.selectedSeason
+                val targetEpisode = if (item.isMovie) null else (state.episodes.firstOrNull()?.episodeNumber ?: 1)
+                val matchingDownload = remember(downloads, item.id, item.mediaType, targetSeason, targetEpisode) {
+                    downloads.firstOrNull { d ->
+                        d.tmdbId == item.id.toString() &&
+                            d.mediaType == item.mediaType &&
+                            d.season == targetSeason &&
+                            d.episode == targetEpisode
+                    }
+                }
+                val detailMetaText = listOfNotNull(
+                    item.year.takeIf { it.isNotEmpty() },
+                    if (item.isMovie) "Movie" else "Series",
+                    detail.formattedDuration,
+                ).joinToString("  •  ")
+
+                val onNotifyOrToggle: () -> Unit = {
+                    if (isReminderSet) {
+                        ReleaseReminderStore.remove(context, item.uniqueKey)
+                        reminderStateTick++
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.upcoming_reminder_removed),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        pendingReleaseReminderItem = item
+                        releasePermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        val triggerMs = ReleaseReminderStore.schedule(context, item)
+                        reminderStateTick++
+                        val msg = if (triggerMs > 0L && !item.formattedReleaseDate.isNullOrBlank()) {
+                            context.getString(R.string.upcoming_reminder_set_dated, item.formattedReleaseDate)
+                        } else {
+                            context.getString(R.string.upcoming_reminder_set_tbd)
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+                val onPlayMain: () -> Unit = {
+                    val firstEp = if (item.isMovie) 1 else (state.episodes.firstOrNull()?.episodeNumber ?: 1)
+                    onPlayClick(
+                        item,
+                        if (item.isMovie) 1 else state.selectedSeason,
+                        firstEp,
+                        detail.imdbId,
+                        episodeCount,
+                    )
+                }
 
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
                         .navigationBarsPadding(),
-                    contentPadding = PaddingValues(bottom = 40.dp),
+                    contentPadding = PaddingValues(bottom = 44.dp),
                 ) {
                     item(key = "detail_hero") {
                         Box(
@@ -397,63 +466,345 @@ fun DetailScreen(
                                 .fillMaxWidth()
                                 .height(detailHeroHeight),
                         ) {
-                        SubcomposeAsyncImage(
-                            model = item.backdropUrl ?: fallbackItem.backdropUrl ?: item.posterUrl,
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            loading = {
-                                DelayedNetflikPlaceholder(
-                                    modifier = Modifier.fillMaxSize(),
-                                    logoFraction = 0.18f,
-                                )
-                            },
-                            error = {
-                                NetflikImagePlaceholder(
-                                    modifier = Modifier.fillMaxSize(),
-                                    animated = false,
-                                    logoFraction = 0.20f,
-                                )
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(120.dp)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
+                            SubcomposeAsyncImage(
+                                model = item.backdropUrl ?: fallbackItem.backdropUrl ?: item.posterUrl,
+                                contentDescription = item.title,
+                                contentScale = ContentScale.Crop,
+                                loading = {
+                                    DelayedNetflikPlaceholder(
+                                        modifier = Modifier.fillMaxSize(),
+                                        logoFraction = 0.18f,
                                     )
-                                )
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(90.dp)
-                                .align(Alignment.BottomCenter)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(Color.Transparent, MaterialTheme.colorScheme.background)
+                                },
+                                error = {
+                                    NetflikImagePlaceholder(
+                                        modifier = Modifier.fillMaxSize(),
+                                        animated = false,
+                                        logoFraction = 0.20f,
                                     )
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(128.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)
+                                        )
+                                    )
+                            )
+                            if (isWideScreen) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                colors = listOf(
+                                                    Color.Black.copy(alpha = 0.88f),
+                                                    Color.Black.copy(alpha = 0.66f),
+                                                    Color.Black.copy(alpha = 0.28f),
+                                                )
+                                            )
+                                        )
                                 )
-                        )
-                        DetailTopBar(onBack = onBack, onShare = shareAction)
-                    }
-                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(if (isWideScreen) 180.dp else 90.dp)
+                                    .align(Alignment.BottomCenter)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(Color.Transparent, MaterialTheme.colorScheme.background)
+                                        )
+                                    )
+                            )
+                            DetailTopBar(onBack = onBack, onShare = shareAction)
 
-                item(key = "detail_meta") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
-                            .widthIn(max = bodyMaxWidth),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.displaySmall,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
+                            if (isWideScreen) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .statusBarsPadding()
+                                        .padding(top = 62.dp, bottom = 28.dp),
+                                    contentAlignment = Alignment.BottomCenter,
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .widthIn(max = contentMaxWidth)
+                                            .padding(horizontal = sidePad),
+                                        horizontalArrangement = Arrangement.spacedBy(28.dp),
+                                        verticalAlignment = Alignment.Bottom,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(detailPosterWidth)
+                                                .aspectRatio(2f / 3f)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                        ) {
+                                            SubcomposeAsyncImage(
+                                                model = item.posterUrl ?: fallbackItem.posterUrl ?: item.backdropUrl,
+                                                contentDescription = item.title,
+                                                contentScale = ContentScale.Crop,
+                                                loading = {
+                                                    DelayedNetflikPlaceholder(
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        logoFraction = 0.28f,
+                                                    )
+                                                },
+                                                error = {
+                                                    NetflikImagePlaceholder(
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        animated = false,
+                                                        logoFraction = 0.30f,
+                                                    )
+                                                },
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Text(
+                                                text = item.title,
+                                                style = MaterialTheme.typography.displaySmall,
+                                                color = Color.White,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (detailMetaText.isNotEmpty()) {
+                                                Text(
+                                                    text = detailMetaText,
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    color = Color.White.copy(alpha = 0.82f),
+                                                )
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                if (item.voteAverage > 0.0) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Star,
+                                                            contentDescription = null,
+                                                            tint = NetflikGold,
+                                                            modifier = Modifier.size(20.dp),
+                                                        )
+                                                        Text(
+                                                            text = item.formattedRating,
+                                                            style = MaterialTheme.typography.titleLarge,
+                                                            color = Color.White,
+                                                        )
+                                                    }
+                                                }
+                                                detail.genres.take(3).forEach { genre ->
+                                                    Surface(
+                                                        shape = RoundedCornerShape(16.dp),
+                                                        color = Color.White.copy(alpha = 0.16f),
+                                                    ) {
+                                                        Text(
+                                                            text = genre,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = Color.White,
+                                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            if (isUpcoming) {
+                                                val releaseLabel = item.formattedReleaseDate?.let {
+                                                    stringResource(R.string.upcoming_release_label, it)
+                                                } ?: stringResource(R.string.upcoming_coming_soon)
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.NotificationsNone,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                    Text(
+                                                        text = releaseLabel,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        color = Color.White.copy(alpha = 0.86f),
+                                                    )
+                                                }
+                                            }
+
+                                            if (item.overview.isNotBlank()) {
+                                                Text(
+                                                    text = item.overview,
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    color = Color.White.copy(alpha = 0.84f),
+                                                    maxLines = wideOverviewMaxLines,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+
+                                            Spacer(modifier = Modifier.height(4.dp))
+
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                if (isUpcoming) {
+                                                    Button(
+                                                        onClick = onNotifyOrToggle,
+                                                        shape = RoundedCornerShape(25.dp),
+                                                        colors = if (isReminderSet) {
+                                                            ButtonDefaults.buttonColors(
+                                                                containerColor = Color.Black.copy(alpha = 0.65f),
+                                                                contentColor = Color.White,
+                                                            )
+                                                        } else {
+                                                            ButtonDefaults.buttonColors(
+                                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                                            )
+                                                        },
+                                                        border = if (isReminderSet) {
+                                                            BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary)
+                                                        } else null,
+                                                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
+                                                        modifier = Modifier
+                                                            .height(50.dp)
+                                                            .netflikInteractiveFocus(shape = RoundedCornerShape(25.dp))
+                                                            .testTag("detail_notify_button"),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (isReminderSet) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone,
+                                                            contentDescription = null,
+                                                            tint = if (isReminderSet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimary,
+                                                            modifier = Modifier.size(19.dp),
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text(
+                                                            text = stringResource(if (isReminderSet) R.string.action_notified else R.string.action_notify_me),
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                        )
+                                                    }
+                                                } else {
+                                                    Button(
+                                                        onClick = onPlayMain,
+                                                        shape = RoundedCornerShape(25.dp),
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = MaterialTheme.colorScheme.primary,
+                                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                                        ),
+                                                        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp),
+                                                        modifier = Modifier
+                                                            .height(50.dp)
+                                                            .netflikInteractiveFocus(shape = RoundedCornerShape(25.dp))
+                                                            .testTag("detail_watch_button"),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.PlayArrow,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(22.dp),
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text(
+                                                            text = stringResource(R.string.action_play),
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            fontWeight = FontWeight.Bold,
+                                                        )
+                                                    }
+                                                }
+
+                                                OutlinedButton(
+                                                    onClick = { onToggleSave(item) },
+                                                    shape = RoundedCornerShape(25.dp),
+                                                    border = BorderStroke(
+                                                        1.25.dp,
+                                                        if (isSaved) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.55f),
+                                                    ),
+                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                        containerColor = if (isSaved) {
+                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                                                        } else {
+                                                            Color.Black.copy(alpha = 0.36f)
+                                                        },
+                                                        contentColor = Color.White,
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                                                    modifier = Modifier
+                                                        .height(50.dp)
+                                                        .netflikInteractiveFocus(shape = RoundedCornerShape(25.dp))
+                                                        .testTag("detail_save_button"),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                                        contentDescription = null,
+                                                        tint = if (isSaved) MaterialTheme.colorScheme.primary else Color.White,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = stringResource(if (isSaved) R.string.action_saved else R.string.action_save),
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        maxLines = 1,
+                                                        color = if (isSaved) MaterialTheme.colorScheme.primary else Color.White,
+                                                    )
+                                                }
+
+                                                if (!isUpcoming) {
+                                                    DetailDownloadIconButton(
+                                                        matchingDownload = matchingDownload,
+                                                        isResolving = isResolvingDownload,
+                                                        onDownloadClick = {
+                                                            triggerDownload(
+                                                                targetItem = item,
+                                                                imdbId = detail.imdbId,
+                                                                season = targetSeason,
+                                                                episode = targetEpisode,
+                                                            )
+                                                        },
+                                                        onCancelClick = { id -> onCancelDownload(id) },
+                                                        onPlayOfflineClick = { entry -> onPlayOffline(entry) },
+                                                    )
+                                                }
+                                            }
+
+                                            DetailDownloadProgressStrip(
+                                                matchingDownload = matchingDownload,
+                                                isResolving = isResolvingDownload,
+                                                resolvingStatus = resolvingStatus,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                if (!isWideScreen) {
+                    item(key = "detail_meta") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.displaySmall,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
 
                         val meta = listOfNotNull(
                             item.year.takeIf { it.isNotEmpty() },
@@ -743,6 +1094,11 @@ fun DetailScreen(
                     }
                     Spacer(modifier = Modifier.height(22.dp))
                 }
+                } else {
+                    item(key = "wide_meta_spacer") {
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
 
                 // Official Trailers section — rendered ONLY when real TMDB trailers exist
                 if (detail.trailers.isNotEmpty()) {
@@ -756,119 +1112,139 @@ fun DetailScreen(
                             }
                         }
 
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = if (detail.trailers.size == 1) "Trailer" else "Trailers",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                            Column(modifier = Modifier.fillMaxWidth().widthIn(max = contentMaxWidth)) {
+                                if (!isWideScreen) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant,
+                                        modifier = Modifier.padding(horizontal = sidePad),
+                                    )
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                }
+                                Text(
+                                    text = if (detail.trailers.size == 1) "Trailer" else "Trailers",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(horizontal = sidePad),
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
 
-                        if (detail.trailers.size == 1) {
-                            val trailer = detail.trailers.first()
-                            DetailTrailerCard(
-                                trailer = trailer,
-                                onClick = { openTrailer(trailer) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp)
-                                    .testTag("detail_trailer_0"),
-                            )
-                        } else {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 20.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                itemsIndexed(detail.trailers, key = { idx, t -> "trailer_${idx}_${t.key}" }) { idx, trailer ->
+                                if (detail.trailers.size == 1) {
+                                    val trailer = detail.trailers.first()
                                     DetailTrailerCard(
                                         trailer = trailer,
                                         onClick = { openTrailer(trailer) },
                                         modifier = Modifier
-                                            .width(248.dp)
-                                            .testTag("detail_trailer_$idx"),
+                                            .padding(horizontal = sidePad)
+                                            .then(
+                                                if (isWideScreen) {
+                                                    Modifier.widthIn(max = 460.dp)
+                                                } else {
+                                                    Modifier.fillMaxWidth()
+                                                }
+                                            )
+                                            .netflikInteractiveFocus(shape = RoundedCornerShape(12.dp))
+                                            .testTag("detail_trailer_0"),
                                     )
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(22.dp))
-                    }
-                }
-
-                // Real TMDB Cast row matching Strm.dc.html
-                if (detail.cast.isNotEmpty()) {
-                    item(key = "detail_cast") {
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = stringResource(R.string.section_cast),
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            itemsIndexed(detail.cast, key = { idx, c -> "cast_${idx}_${c.id}" }) { idx, member ->
-                                CastAvatarCard(
-                                    member = member,
-                                    colorIndex = idx,
-                                    onClick = { onCastClick(member) },
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(24.dp))
-                    }
-                }
-
-                // 3-column You May Also Like grid with smooth shimmer while loading
-                if (state.isLoadingRecommendations || state.recommendations.isNotEmpty()) {
-                    item(key = "detail_recs") {
-                        Text(
-                            text = stringResource(R.string.section_more_like_this),
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        if (state.isLoadingRecommendations && state.recommendations.isEmpty()) {
-                            Column(
-                                modifier = Modifier
-                                    .padding(horizontal = 20.dp)
-                                    .testTag("recommendations_shimmer"),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                repeat(if (recCols >= 6) 1 else 2) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                } else {
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = sidePad),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
-                                        repeat(recCols) {
-                                            Box(
+                                        itemsIndexed(detail.trailers, key = { idx, t -> "trailer_${idx}_${t.key}" }) { idx, trailer ->
+                                            DetailTrailerCard(
+                                                trailer = trailer,
+                                                onClick = { openTrailer(trailer) },
                                                 modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(104.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .shimmerEffect(),
+                                                    .width(if (isWideScreen) 288.dp else 248.dp)
+                                                    .netflikInteractiveFocus(shape = RoundedCornerShape(12.dp))
+                                                    .testTag("detail_trailer_$idx"),
                                             )
                                         }
                                     }
                                 }
+                                Spacer(modifier = Modifier.height(22.dp))
                             }
-                        } else {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 20.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
+                        }
+                    }
+                }
+
+                // Real TMDB Cast row
+                if (detail.cast.isNotEmpty()) {
+                    item(key = "detail_cast") {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                            Column(modifier = Modifier.fillMaxWidth().widthIn(max = contentMaxWidth)) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                    modifier = Modifier.padding(horizontal = sidePad),
+                                )
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Text(
+                                    text = stringResource(R.string.section_cast),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(horizontal = sidePad),
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = sidePad),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    itemsIndexed(detail.cast, key = { idx, c -> "cast_${idx}_${c.id}" }) { idx, member ->
+                                        CastAvatarCard(
+                                            member = member,
+                                            colorIndex = idx,
+                                            onClick = { onCastClick(member) },
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(24.dp))
+                            }
+                        }
+                    }
+                }
+
+                // You May Also Like grid with smooth shimmer while loading
+                if (state.isLoadingRecommendations || state.recommendations.isNotEmpty()) {
+                    item(key = "detail_recs") {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                            Column(modifier = Modifier.fillMaxWidth().widthIn(max = contentMaxWidth)) {
+                                Text(
+                                    text = stringResource(R.string.section_more_like_this),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(horizontal = sidePad),
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                if (state.isLoadingRecommendations && state.recommendations.isEmpty()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .padding(horizontal = sidePad)
+                                            .testTag("recommendations_shimmer"),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        repeat(if (recCols >= 6) 1 else 2) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                repeat(recCols) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(if (isWideScreen) 124.dp else 104.dp)
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .shimmerEffect(),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = sidePad),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
                                 val visibleRecs = state.recommendations.take(if (recCols == 4) 8 else 6)
                                 visibleRecs.chunked(recCols).forEach { rowItems ->
                                     Row(
@@ -879,9 +1255,10 @@ fun DetailScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .height(104.dp)
+                                                    .height(if (isWideScreen) 124.dp else 104.dp)
                                                     .clip(RoundedCornerShape(10.dp))
                                                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                                    .netflikInteractiveFocus(shape = RoundedCornerShape(10.dp))
                                                     .clickable { onRecommendationClick(rec) }
                                                     .testTag("rec_card_${rec.uniqueKey}"),
                                             ) {
@@ -937,19 +1314,23 @@ fun DetailScreen(
                                         }
                                     }
                                 }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(24.dp))
                             }
                         }
-                        Spacer(modifier = Modifier.height(24.dp))
                     }
                 }
 
                 // Episodes section for TV series
                 if (!item.isMovie && detail.seasons.isNotEmpty()) {
                     item(key = "episodes_header") {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                        Column(modifier = Modifier.fillMaxWidth().widthIn(max = contentMaxWidth)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp),
+                                .padding(horizontal = sidePad),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -964,6 +1345,8 @@ fun DetailScreen(
                                     shape = RoundedCornerShape(18.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainer,
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .netflikInteractiveFocus(shape = RoundedCornerShape(18.dp))
                                         .clickable { seasonMenuExpanded = true }
                                         .testTag("season_dropdown_button"),
                                 ) {
@@ -1012,14 +1395,18 @@ fun DetailScreen(
                             }
                         }
                         Spacer(modifier = Modifier.height(8.dp))
+                        }
+                        }
                     }
 
                     if (state.isLoadingEpisodes) {
                         items(4, key = { "ep_skel_$it" }) {
+                            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                                    .widthIn(max = contentMaxWidth)
+                                    .padding(horizontal = sidePad, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
@@ -1050,6 +1437,7 @@ fun DetailScreen(
                                     )
                                 }
                             }
+                            }
                         }
                     } else {
                         items(state.episodes, key = { "ep_${it.seasonNumber}_${it.episodeNumber}" }) { ep ->
@@ -1059,34 +1447,40 @@ fun DetailScreen(
                                     d.season == ep.seasonNumber &&
                                     d.episode == ep.episodeNumber
                             }
-                            EpisodeRowItem(
-                                episode = ep,
-                                fallbackThumbUrl = item.backdropUrl ?: item.posterUrl,
-                                downloadEntry = epDownload,
-                                onClick = {
-                                    onPlayClick(
-                                        item,
-                                        ep.seasonNumber,
-                                        ep.episodeNumber,
-                                        detail.imdbId,
-                                        episodeCount,
-                                    )
-                                },
-                                onDownloadClick = {
-                                    if (epDownload?.status == DownloadStatus.COMPLETED) {
-                                        onPlayOffline(epDownload)
-                                    } else if (epDownload?.status == DownloadStatus.DOWNLOADING) {
-                                        onCancelDownload(epDownload.id)
-                                    } else {
-                                        triggerDownload(
-                                            targetItem = item,
-                                            imdbId = detail.imdbId,
-                                            season = ep.seasonNumber,
-                                            episode = ep.episodeNumber,
+                            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                                EpisodeRowItem(
+                                    episode = ep,
+                                    fallbackThumbUrl = item.backdropUrl ?: item.posterUrl,
+                                    downloadEntry = epDownload,
+                                    horizontalPadding = sidePad,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .widthIn(max = contentMaxWidth),
+                                    onClick = {
+                                        onPlayClick(
+                                            item,
+                                            ep.seasonNumber,
+                                            ep.episodeNumber,
+                                            detail.imdbId,
+                                            episodeCount,
                                         )
-                                    }
-                                },
-                            )
+                                    },
+                                    onDownloadClick = {
+                                        if (epDownload?.status == DownloadStatus.COMPLETED) {
+                                            onPlayOffline(epDownload)
+                                        } else if (epDownload?.status == DownloadStatus.DOWNLOADING) {
+                                            onCancelDownload(epDownload.id)
+                                        } else {
+                                            triggerDownload(
+                                                targetItem = item,
+                                                imdbId = detail.imdbId,
+                                                season = ep.seasonNumber,
+                                                episode = ep.episodeNumber,
+                                            )
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -1129,6 +1523,9 @@ fun DetailScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .netflikInteractiveFocus(shape = RoundedCornerShape(8.dp), scaleOnFocus = 1.01f, scaleOnHover = 1.0f)
                             .clickable {
                                 pendingQualityStream = null
                                 startServiceDownload(
@@ -1139,7 +1536,7 @@ fun DetailScreen(
                                     chosenVariant = option,
                                 )
                             }
-                            .padding(vertical = 14.dp)
+                            .padding(vertical = 14.dp, horizontal = 4.dp)
                             .testTag("quality_option_${option.label}"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1215,6 +1612,7 @@ private fun DetailDownloadIconButton(
         color = containerColor,
         modifier = Modifier
             .size(50.dp)
+            .netflikInteractiveFocus(shape = CircleShape)
             .testTag(tag),
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -1344,6 +1742,7 @@ private fun DetailTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .statusBarsPadding()
+            .displayCutoutPadding()
             .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -1354,7 +1753,9 @@ private fun DetailTopBar(
         ) {
             IconButton(
                 onClick = onBack,
-                modifier = Modifier.testTag("detail_back_button"),
+                modifier = Modifier
+                    .netflikInteractiveFocus(shape = CircleShape)
+                    .testTag("detail_back_button"),
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -1368,7 +1769,9 @@ private fun DetailTopBar(
         if (onShare != null) {
             IconButton(
                 onClick = onShare,
-                modifier = Modifier.testTag("detail_share_button"),
+                modifier = Modifier
+                    .netflikInteractiveFocus(shape = CircleShape)
+                    .testTag("detail_share_button"),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Share,
@@ -1470,6 +1873,8 @@ private fun EpisodeRowItem(
     episode: EpisodeItem,
     fallbackThumbUrl: String? = null,
     downloadEntry: DownloadEntry? = null,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 20.dp,
+    modifier: Modifier = Modifier.fillMaxWidth(),
     onClick: () -> Unit,
     onDownloadClick: () -> Unit = {},
 ) {
@@ -1484,10 +1889,10 @@ private fun EpisodeRowItem(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
+            .netflikInteractiveFocus(shape = RoundedCornerShape(8.dp), scaleOnFocus = 1.015f, scaleOnHover = 1.005f)
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = horizontalPadding)
             .testTag("episode_card_${episode.seasonNumber}_${episode.episodeNumber}"),
     ) {
         Row(
@@ -1591,7 +1996,9 @@ private fun EpisodeRowItem(
 
             IconButton(
                 onClick = onDownloadClick,
-                modifier = Modifier.testTag("episode_download_${episode.seasonNumber}_${episode.episodeNumber}"),
+                modifier = Modifier
+                    .netflikInteractiveFocus(shape = CircleShape)
+                    .testTag("episode_download_${episode.seasonNumber}_${episode.episodeNumber}"),
             ) {
                 when (downloadEntry?.status) {
                     DownloadStatus.DOWNLOADING -> {

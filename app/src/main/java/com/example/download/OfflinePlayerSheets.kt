@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import com.example.ui.components.netflikInteractiveFocus
 import com.example.ui.theme.LocalIsLowEndDevice
 import java.io.File
 import java.util.Locale
@@ -118,11 +120,14 @@ internal fun OfflineSpeedSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .netflikInteractiveFocus(shape = RoundedCornerShape(8.dp), scaleOnFocus = 1.01f, scaleOnHover = 1.0f)
                         .clickable {
                             onSelectSpeed(speed)
                             onDismiss()
                         }
-                        .padding(vertical = 15.dp)
+                        .padding(vertical = 14.dp, horizontal = 4.dp)
                         .testTag("offline_speed_option_${speed}"),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -191,11 +196,14 @@ internal fun OfflineSubtitlesSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(8.dp))
+                    .netflikInteractiveFocus(shape = RoundedCornerShape(8.dp), scaleOnFocus = 1.01f, scaleOnHover = 1.0f)
                     .clickable {
                         onSelectSubtitle(null)
                         onDismiss()
                     }
-                    .padding(vertical = 15.dp)
+                    .padding(vertical = 14.dp, horizontal = 4.dp)
                     .testTag("offline_subtitle_off"),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -229,11 +237,14 @@ internal fun OfflineSubtitlesSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .netflikInteractiveFocus(shape = RoundedCornerShape(8.dp), scaleOnFocus = 1.01f, scaleOnHover = 1.0f)
                         .clickable {
                             onSelectSubtitle(sub.path)
                             onDismiss()
                         }
-                        .padding(vertical = 15.dp)
+                        .padding(vertical = 14.dp, horizontal = 4.dp)
                         .testTag("offline_subtitle_option_$idx"),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -284,8 +295,11 @@ internal fun OfflineDownloadItemCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(8.dp))
+            .netflikInteractiveFocus(shape = RoundedCornerShape(8.dp), scaleOnFocus = 1.015f, scaleOnHover = 1.005f)
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp)
+            .padding(vertical = 10.dp, horizontal = 4.dp)
             .testTag("offline_queue_item_${item.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -346,6 +360,55 @@ internal fun OfflineDownloadItemCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun OfflineQueueSheet(
+    title: String,
+    items: List<DownloadEntry>,
+    activeId: String,
+    onSelect: (DownloadEntry) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(bottom = 10.dp),
+            )
+            items.forEachIndexed { idx, item ->
+                OfflineDownloadItemCard(
+                    item = item,
+                    isActive = item.id == activeId,
+                    onClick = {
+                        onSelect(item)
+                        onDismiss()
+                    },
+                )
+                if (idx < items.lastIndex) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        thickness = 0.5.dp,
+                    )
+                }
+            }
         }
     }
 }

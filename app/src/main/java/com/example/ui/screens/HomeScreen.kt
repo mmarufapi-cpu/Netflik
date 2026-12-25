@@ -170,6 +170,7 @@ fun HomeScreen(
     isSavingToken: Boolean = false,
     tokenError: String? = null,
     showWideTopBar: Boolean = false,
+    overlayTopBarHeight: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     AnimatedContent(
@@ -415,6 +416,7 @@ fun HomeScreen(
                                 onOpenTokenDialog = onOpenTokenDialog,
                                 autoRotateEnabled = isLifecycleResumed && isHeroOnScreen,
                                 showWideTopBar = showWideTopBar,
+                                overlayTopBarHeight = overlayTopBarHeight,
                             )
                         }
 
@@ -982,6 +984,7 @@ private fun NetflikHeroSection(
     onOpenTokenDialog: () -> Unit,
     autoRotateEnabled: Boolean = true,
     showWideTopBar: Boolean = false,
+    overlayTopBarHeight: Dp = 0.dp,
 ) {
     var showMoreDropdown by remember { mutableStateOf(false) }
     var activeHeroItem by remember(filterKey, items) { mutableStateOf(items.firstOrNull()) }
@@ -1129,7 +1132,7 @@ private fun NetflikHeroSection(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height((heroHeight * 0.30f).coerceIn(112.dp, 156.dp))
+                .height((heroHeight * 0.30f).coerceIn(112.dp, 156.dp) + overlayTopBarHeight)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(Color.Black.copy(alpha = 0.84f), Color.Black.copy(alpha = 0.32f), Color.Transparent)
@@ -1158,7 +1161,15 @@ private fun NetflikHeroSection(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (showWideTopBar) Modifier else Modifier.statusBarsPadding()),
+                .then(
+                    if (overlayTopBarHeight > 0.dp) {
+                        Modifier.statusBarsPadding().padding(top = overlayTopBarHeight)
+                    } else if (showWideTopBar) {
+                        Modifier
+                    } else {
+                        Modifier.statusBarsPadding()
+                    },
+                ),
         ) {
             if (!showWideTopBar) {
                 Row(

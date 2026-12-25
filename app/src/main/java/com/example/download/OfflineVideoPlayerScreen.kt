@@ -15,6 +15,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.List
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -112,6 +114,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.example.R
 import com.example.ui.components.NetflikWordmark
+import com.example.ui.components.netflikInteractiveFocus
 import com.example.ui.theme.DevicePerformance
 import kotlinx.coroutines.delay
 import java.io.File
@@ -181,9 +184,10 @@ fun OfflineVideoPlayerScreen(
     }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
+    var showQueueSheet by remember { mutableStateOf(false) }
 
     val inFullscreenMode = isDeviceLandscape || isLandscapeFullscreen
-    val anySheetOpen = showSpeedSheet || showSubtitleSheet
+    val anySheetOpen = showSpeedSheet || showSubtitleSheet || showQueueSheet
     val missingFileMsg = stringResource(R.string.offline_file_missing)
     val playErrorMsg = stringResource(R.string.offline_play_error)
 
@@ -400,7 +404,7 @@ fun OfflineVideoPlayerScreen(
             .focusRequester(focusRequester)
             .focusable()
             .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (event.type != KeyEventType.KeyDown || anySheetOpen) return@onPreviewKeyEvent false
                 when (event.key) {
                     Key.Spacebar, Key.MediaPlayPause -> {
                         if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
@@ -422,10 +426,47 @@ fun OfflineVideoPlayerScreen(
                         true
                     }
                     Key.F -> {
-                        isLandscapeFullscreen = !isLandscapeFullscreen
+                        if (!isDeviceLandscape || isLandscapeFullscreen) {
+                            isLandscapeFullscreen = !isLandscapeFullscreen
+                            showControls = true
+                            controlsToggleTick += 1
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.Q -> {
+                        if (queueItems.isNotEmpty()) {
+                            showControls = true
+                            controlsToggleTick += 1
+                            showQueueSheet = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.S -> {
                         showControls = true
                         controlsToggleTick += 1
+                        showSpeedSheet = true
                         true
+                    }
+                    Key.C -> {
+                        if (existingSubtitles.isNotEmpty()) {
+                            showControls = true
+                            controlsToggleTick += 1
+                            showSubtitleSheet = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.DirectionUp, Key.DirectionDown -> {
+                        if (!showControls) {
+                            showControls = true
+                            controlsToggleTick += 1
+                            true
+                        } else false
                     }
                     Key.Enter, Key.DirectionCenter -> {
                         if (!showControls) {
@@ -613,117 +654,223 @@ fun OfflineVideoPlayerScreen(
                                 )
                             ),
                     ) {
-                        // Fullscreen floating top-left pills (exact match with online PlayerRoute)
+                        // Fullscreen floating top controls with ALL mobile options (Back, Speed, CC, Prev/Next Ep, Queue, Exit)
                         if (inFullscreenMode) {
+                            val canExitFullscreen = isLandscapeFullscreen
                             Row(
                                 modifier = Modifier
-                                    .align(Alignment.TopStart)
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .statusBarsPadding()
                                     .displayCutoutPadding()
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Surface(
-                                    onClick = {
-                                        if (isLandscapeFullscreen) isLandscapeFullscreen = false else onBack()
-                                    },
-                                    shape = CircleShape,
-                                    color = Color.Black.copy(alpha = 0.62f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                Row(
                                     modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("offline_landscape_back"),
+                                        .weight(1f)
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                            contentDescription = stringResource(R.string.action_back),
-                                            tint = Color.White,
-                                            modifier = Modifier.size(22.dp),
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    onClick = {
-                                        controlsToggleTick += 1
-                                        showSpeedSheet = true
-                                    },
-                                    shape = RoundedCornerShape(24.dp),
-                                    color = Color.Black.copy(alpha = 0.64f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("offline_landscape_speed"),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    Surface(
+                                        onClick = {
+                                            if (isLandscapeFullscreen) isLandscapeFullscreen = false else onBack()
+                                        },
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.62f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .netflikInteractiveFocus(shape = CircleShape)
+                                            .testTag("offline_landscape_back"),
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Speed,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Text(
-                                            text = formatSpeedLabel(playbackSpeed),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = Color.White,
-                                        )
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                                contentDescription = stringResource(R.string.action_back),
+                                                tint = Color.White,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        }
                                     }
-                                }
 
-                                if (existingSubtitles.isNotEmpty()) {
                                     Surface(
                                         onClick = {
                                             controlsToggleTick += 1
-                                            showSubtitleSheet = true
+                                            showSpeedSheet = true
                                         },
                                         shape = RoundedCornerShape(24.dp),
                                         color = Color.Black.copy(alpha = 0.64f),
                                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
                                         modifier = Modifier
                                             .height(48.dp)
-                                            .testTag("offline_landscape_cc"),
+                                            .netflikInteractiveFocus(shape = RoundedCornerShape(24.dp))
+                                            .testTag("offline_landscape_speed"),
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp),
+                                            modifier = Modifier.padding(horizontal = 14.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.ClosedCaption,
-                                                contentDescription = stringResource(R.string.offline_subtitles_title),
-                                                tint = if (selectedSubtitlePath != null) MaterialTheme.colorScheme.primary else Color.White,
+                                                imageVector = Icons.Rounded.Speed,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(18.dp),
                                             )
                                             Text(
-                                                text = "CC",
+                                                text = formatSpeedLabel(playbackSpeed),
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = Color.White,
+                                                maxLines = 1,
                                             )
+                                        }
+                                    }
+
+                                    if (existingSubtitles.isNotEmpty()) {
+                                        Surface(
+                                            onClick = {
+                                                controlsToggleTick += 1
+                                                showSubtitleSheet = true
+                                            },
+                                            shape = RoundedCornerShape(24.dp),
+                                            color = Color.Black.copy(alpha = 0.64f),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .netflikInteractiveFocus(shape = RoundedCornerShape(24.dp))
+                                                .testTag("offline_landscape_cc"),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ClosedCaption,
+                                                    contentDescription = stringResource(R.string.offline_subtitles_title),
+                                                    tint = if (selectedSubtitlePath != null) MaterialTheme.colorScheme.primary else Color.White,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                                Text(
+                                                    text = "CC",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = Color.White,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (sameShowEpisodes.size > 1 && activeEpisodeIndex >= 0) {
+                                        val hasPrev = activeEpisodeIndex > 0
+                                        val hasNext = activeEpisodeIndex < sameShowEpisodes.lastIndex
+                                        Surface(
+                                            onClick = { if (hasPrev) selectDownload(sameShowEpisodes[activeEpisodeIndex - 1]) },
+                                            enabled = hasPrev,
+                                            shape = CircleShape,
+                                            color = Color.Black.copy(alpha = if (hasPrev) 0.62f else 0.34f),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = if (hasPrev) 0.22f else 0.10f)),
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .netflikInteractiveFocus(shape = CircleShape)
+                                                .testTag("offline_landscape_prev_episode"),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                                    contentDescription = stringResource(R.string.action_prev_episode),
+                                                    tint = if (hasPrev) Color.White else Color.White.copy(alpha = 0.38f),
+                                                    modifier = Modifier.size(24.dp),
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            onClick = { if (hasNext) selectDownload(sameShowEpisodes[activeEpisodeIndex + 1]) },
+                                            enabled = hasNext,
+                                            shape = CircleShape,
+                                            color = Color.Black.copy(alpha = if (hasNext) 0.62f else 0.34f),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = if (hasNext) 0.22f else 0.10f)),
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .netflikInteractiveFocus(shape = CircleShape)
+                                                .testTag("offline_landscape_next_episode"),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                    contentDescription = stringResource(R.string.action_next_episode),
+                                                    tint = if (hasNext) Color.White else Color.White.copy(alpha = 0.38f),
+                                                    modifier = Modifier.size(24.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
 
-                                Surface(
-                                    onClick = { isLandscapeFullscreen = false },
-                                    shape = CircleShape,
-                                    color = Color.Black.copy(alpha = 0.62f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("offline_exit_fullscreen"),
+                                Spacer(modifier = Modifier.width(8.dp))
+
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.FullscreenExit,
-                                            contentDescription = stringResource(R.string.action_exit_fullscreen),
-                                            tint = Color.White,
-                                            modifier = Modifier.size(22.dp),
-                                        )
+                                    if (queueItems.isNotEmpty()) {
+                                        Surface(
+                                            onClick = {
+                                                controlsToggleTick += 1
+                                                showQueueSheet = true
+                                            },
+                                            shape = RoundedCornerShape(24.dp),
+                                            color = Color.Black.copy(alpha = 0.64f),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .netflikInteractiveFocus(shape = RoundedCornerShape(24.dp))
+                                                .testTag("offline_landscape_queue"),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.List,
+                                                    contentDescription = stringResource(R.string.offline_queue_title),
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                                Text(
+                                                    text = if (isSeriesEpisode) "S${activeEntry.season}:E${activeEntry.episode}" else stringResource(R.string.offline_queue_title),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = Color.White,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (canExitFullscreen) {
+                                        Surface(
+                                            onClick = { isLandscapeFullscreen = false },
+                                            shape = CircleShape,
+                                            color = Color.Black.copy(alpha = 0.62f),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .netflikInteractiveFocus(shape = CircleShape)
+                                                .testTag("offline_exit_fullscreen"),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.FullscreenExit,
+                                                    contentDescription = stringResource(R.string.action_exit_fullscreen),
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -740,7 +887,9 @@ fun OfflineVideoPlayerScreen(
                                     exoPlayer.seekTo((currentPos - 10_000L).coerceAtLeast(0L))
                                     controlsToggleTick += 1
                                 },
-                                modifier = Modifier.size(48.dp),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .netflikInteractiveFocus(shape = CircleShape),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Replay10,
@@ -759,6 +908,7 @@ fun OfflineVideoPlayerScreen(
                                 border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.30f)),
                                 modifier = Modifier
                                     .size(60.dp)
+                                    .netflikInteractiveFocus(shape = CircleShape)
                                     .testTag("offline_player_toggle"),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -776,7 +926,9 @@ fun OfflineVideoPlayerScreen(
                                     exoPlayer.seekTo(if (duration > 0) target.coerceAtMost(duration) else target)
                                     controlsToggleTick += 1
                                 },
-                                modifier = Modifier.size(48.dp),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .netflikInteractiveFocus(shape = CircleShape),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Forward10,
@@ -1047,6 +1199,20 @@ fun OfflineVideoPlayerScreen(
             selectedSubtitlePath = selectedSubtitlePath,
             onSelectSubtitle = { path -> selectedSubtitlePath = path },
             onDismiss = { showSubtitleSheet = false },
+        )
+    }
+
+    if (showQueueSheet && queueItems.isNotEmpty()) {
+        OfflineQueueSheet(
+            title = if (sameShowEpisodes.size > 1) {
+                stringResource(R.string.offline_downloaded_episodes)
+            } else {
+                stringResource(R.string.offline_more_downloads)
+            },
+            items = queueItems,
+            activeId = activeEntry.id,
+            onSelect = { next -> selectDownload(next) },
+            onDismiss = { showQueueSheet = false },
         )
     }
 }

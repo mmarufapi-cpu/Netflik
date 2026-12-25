@@ -19,6 +19,9 @@ object DevicePerformance {
     @Volatile
     private var cachedIsTv: Boolean? = null
 
+    @Volatile
+    private var cachedIsTvOrChromebook: Boolean? = null
+
     private const val LOW_RAM_BYTES_THRESHOLD = 2_500_000_000L // ~2.5 GB total RAM
     private const val LOW_HEAP_CLASS_MB = 192
 
@@ -49,7 +52,23 @@ object DevicePerformance {
         cachedIsTv = result
         return result
     }
+
+    fun isTvOrChromebookDevice(context: Context): Boolean {
+        cachedIsTvOrChromebook?.let { return it }
+        val appContext = context.applicationContext
+        val pm = appContext.packageManager
+        val uiModeManager = appContext.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val isTv = isTelevisionDevice(appContext)
+        val isChromeOs = pm.hasSystemFeature("org.chromium.arc") ||
+            pm.hasSystemFeature("org.chromium.arc.device_management")
+        val isDesktopPc = pm.hasSystemFeature("android.hardware.type.pc") ||
+            uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_DESK
+        val result = isTv || isChromeOs || isDesktopPc
+        cachedIsTvOrChromebook = result
+        return result
+    }
 }
 
 val LocalIsLowEndDevice = compositionLocalOf { false }
 val LocalIsTelevisionDevice = compositionLocalOf { false }
+val LocalIsTvOrChromebookDevice = compositionLocalOf { false }

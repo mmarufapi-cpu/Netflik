@@ -41,10 +41,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -130,6 +132,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -155,6 +158,7 @@ import com.example.ui.screens.AppearanceSelectorRow
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalIsLowEndDevice
 import com.example.ui.theme.LocalIsTelevisionDevice
+import com.example.ui.theme.LocalIsTvOrChromebookDevice
 import com.example.ui.theme.NetflikDarkNavBarBg
 import com.example.ui.theme.NetflikDarkNavInactive
 import com.example.ui.theme.NetflikLightNavBarBg
@@ -350,8 +354,11 @@ fun TvModeScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
+        val isTvOrChromebook = LocalIsTvOrChromebookDevice.current
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useTopBar = maxWidth >= 600.dp
+            val useTransparentOverlayTopBar = useTopBar && isTvOrChromebook
+            val overlayTopBarHeight = if (useTransparentOverlayTopBar) 56.dp else 0.dp
 
             LaunchedEffect(isWideSearchExpanded, useTopBar) {
                 if (isWideSearchExpanded && useTopBar) {
@@ -402,6 +409,7 @@ fun TvModeScreen(
                                 activeChannel = ch
                             },
                             useWideTopBar = useTopBar,
+                            overlayTopBarHeight = overlayTopBarHeight,
                         )
                         TvTab.FAVORITES -> TvFavoritesTab(
                             channels = favoriteChannels,
@@ -409,6 +417,7 @@ fun TvModeScreen(
                             onChannelClick = { ch -> activeChannel = ch },
                             onRemoveFavorite = onToggleFavorite,
                             useWideTopBar = useTopBar,
+                            overlayTopBarHeight = overlayTopBarHeight,
                         )
                         TvTab.SETTINGS -> TvSettingsTab(
                             themeMode = themeMode,
@@ -416,6 +425,7 @@ fun TvModeScreen(
                             onSelectThemeMode = onSelectThemeMode,
                             onToggleAutoSwitch = onToggleAutoSwitch,
                             onBackToMovies = onExitTvMode,
+                            overlayTopBarHeight = overlayTopBarHeight,
                         )
                     }
                 }
@@ -423,16 +433,16 @@ fun TvModeScreen(
 
             if (useTopBar) {
                 val activeFilterCount = filterState.activeSheetFilterCount
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
-                        .windowInsetsPadding(WindowInsets.navigationBars),
-                ) {
+                val topBarBg = when {
+                    useTransparentOverlayTopBar && isWideSearchExpanded -> navBarBg.copy(alpha = 0.90f)
+                    useTransparentOverlayTopBar -> Color.Transparent
+                    else -> navBarBg
+                }
+                val wideTopBar: @Composable (Modifier) -> Unit = { barModifier ->
                     Column(
-                        modifier = Modifier
+                        modifier = barModifier
                             .fillMaxWidth()
-                            .background(navBarBg)
+                            .background(topBarBg)
                             .statusBarsPadding()
                             .displayCutoutPadding(),
                     ) {
@@ -685,16 +695,39 @@ fun TvModeScreen(
                                 }
                             }
                         }
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                            thickness = 0.5.dp,
+                        if (!useTransparentOverlayTopBar || isWideSearchExpanded) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                                thickness = 0.5.dp,
+                            )
+                        }
+                    }
+                }
+
+                if (useTransparentOverlayTopBar) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                            .windowInsetsPadding(WindowInsets.navigationBars),
+                    ) {
+                        contentArea(Modifier.fillMaxSize())
+                        wideTopBar(Modifier.align(Alignment.TopCenter))
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                            .windowInsetsPadding(WindowInsets.navigationBars),
+                    ) {
+                        wideTopBar(Modifier)
+                        contentArea(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
                         )
                     }
-                    contentArea(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    )
                 }
             } else {
                 Box(
@@ -772,6 +805,7 @@ private fun TvLiveFeedTab(
     onRetry: () -> Unit,
     onChannelClick: (TvChannel) -> Unit,
     useWideTopBar: Boolean = false,
+    overlayTopBarHeight: Dp = 0.dp,
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -908,6 +942,11 @@ private fun TvLiveFeedTab(
         val channelRows = remember(filteredChannels, gridCols) {
             filteredChannels.chunked(gridCols)
         }
+        val statusBarInset = if (overlayTopBarHeight > 0.dp) {
+            WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        } else {
+            0.dp
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -916,7 +955,10 @@ private fun TvLiveFeedTab(
                 .graphicsLayer {
                     translationY = pullOffset.value * 0.25f
                 },
-            contentPadding = PaddingValues(top = headerTopPadding + 6.dp, bottom = if (useWideTopBar) 36.dp else 124.dp),
+            contentPadding = PaddingValues(
+                top = headerTopPadding + statusBarInset + overlayTopBarHeight + 6.dp,
+                bottom = if (useWideTopBar) 36.dp else 124.dp,
+            ),
         ) {
             if (activeFilterCount > 0 && uiState is TvUiState.Success) {
                 item(key = "tv_active_filter_summary") {
@@ -1784,6 +1826,7 @@ private fun TvFavoritesTab(
     onChannelClick: (TvChannel) -> Unit,
     onRemoveFavorite: (String) -> Unit,
     useWideTopBar: Boolean = false,
+    overlayTopBarHeight: Dp = 0.dp,
 ) {
     val groupedByCategory = remember(channels) {
         channels
@@ -1811,6 +1854,12 @@ private fun TvFavoritesTab(
     val favListState = rememberLazyListState()
     val isLowEnd = LocalIsLowEndDevice.current
 
+    val statusBarInset = if (overlayTopBarHeight > 0.dp) {
+        WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    } else {
+        0.dp
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1826,7 +1875,7 @@ private fun TvFavoritesTab(
             contentPadding = PaddingValues(
                 start = 20.dp,
                 end = 20.dp,
-                top = if (useWideTopBar) 20.dp else 16.dp,
+                top = (if (useWideTopBar) 20.dp else 16.dp) + statusBarInset + overlayTopBarHeight,
                 bottom = if (useWideTopBar) 40.dp else 124.dp,
             ),
         ) {
@@ -2061,21 +2110,32 @@ private fun TvSettingsTab(
     onSelectThemeMode: (String) -> Unit,
     onToggleAutoSwitch: (Boolean) -> Unit,
     onBackToMovies: () -> Unit,
+    overlayTopBarHeight: Dp = 0.dp,
 ) {
     val isDark = LocalIsDarkTheme.current
     var showShareDialog by remember { mutableStateOf(false) }
+    val statusBarInset = if (overlayTopBarHeight > 0.dp) {
+        WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    } else {
+        0.dp
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding(),
+            .then(if (overlayTopBarHeight > 0.dp) Modifier else Modifier.statusBarsPadding()),
         contentAlignment = Alignment.TopCenter,
     ) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .widthIn(max = 720.dp),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 124.dp),
+        contentPadding = PaddingValues(
+            start = 20.dp,
+            end = 20.dp,
+            top = 14.dp + statusBarInset + overlayTopBarHeight,
+            bottom = 124.dp,
+        ),
     ) {
         item(key = "tv_settings_header") {
             Row(

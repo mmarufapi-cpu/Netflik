@@ -201,4 +201,11 @@
     <string name="offline_play_error">Couldn\'t play downloaded video.</string>
     <string name="token_copy_cd">Copy token</string>
     <string name="token_copied_toast">Token copied</string>
+    <string name="tv_channels_sheet_title">Channels</string>
+    <string name="tv_streams_sheet_title">Streams</string>
+    <string name="tv_auto_stream_desc">Switches automatically if a stream fails</string>
+    <string name="tv_tab_favorites_short">Favorites</string>
+    <string name="tv_tab_same_category">Similar</string>
+    <string name="tv_tab_all_short">All</string>
+    <string name="offline_queue_title">Downloads</string>
 </resources>
